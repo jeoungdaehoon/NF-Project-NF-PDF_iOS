@@ -16,6 +16,7 @@ struct MacPortalSearchResult: Decodable, Identifiable {
     var label: String {
         switch kind {
         case "detail": "상세 제목"
+        case "calendar": "달력 일정"
         case "menu", "library": "메뉴"
         case "pdf": "PDF"
         default: "문서"
@@ -24,7 +25,7 @@ struct MacPortalSearchResult: Decodable, Identifiable {
 
     var symbol: String {
         switch kind {
-        case "detail": "textformat"
+        case "calendar": "calendar"
         case "menu", "library": "list.bullet"
         case "pdf": "doc.richtext"
         default: "doc.text"
@@ -123,7 +124,7 @@ struct MacPortalGlobalSearch: View {
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("문서, 상세 제목, 메뉴, PDF 검색", text: $query)
+                    TextField("문서, 상세 제목, 달력 일정, 메뉴, PDF 검색", text: $query)
                         .textFieldStyle(.plain).font(.system(size: 17)).focused($focused)
                         .accessibilityLabel("전체 검색")
                         .onSubmit {
