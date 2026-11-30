@@ -247,7 +247,9 @@ private enum MacLoginPalette {
     static let mint = Color(red: 0.231, green: 0.965, blue: 0.722)
 }
 
-private struct MacNoteFreeMark: View {
+struct MacNoteFreeMark: View {
+    var foreground = MacLoginPalette.introTitle
+
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
@@ -255,20 +257,20 @@ private struct MacNoteFreeMark: View {
 
             ZStack {
                 Capsule()
-                    .fill(MacLoginPalette.introTitle)
+                    .fill(foreground)
                     .frame(width: width * 0.08, height: height * 0.72)
                     .position(x: width * 0.20, y: height * 0.50)
                 Capsule()
-                    .fill(MacLoginPalette.introTitle)
+                    .fill(foreground)
                     .frame(width: width * 0.08, height: height * 0.84)
                     .rotationEffect(.degrees(-30))
                     .position(x: width * 0.42, y: height * 0.50)
                 Capsule()
-                    .fill(MacLoginPalette.introTitle)
+                    .fill(foreground)
                     .frame(width: width * 0.08, height: height * 0.72)
                     .position(x: width * 0.62, y: height * 0.50)
                 Capsule()
-                    .fill(MacLoginPalette.introTitle)
+                    .fill(foreground)
                     .frame(width: width * 0.34, height: height * 0.08)
                     .position(x: width * 0.75, y: height * 0.16)
                 Capsule()

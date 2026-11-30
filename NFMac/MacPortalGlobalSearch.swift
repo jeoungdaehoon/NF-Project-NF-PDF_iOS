@@ -41,6 +41,27 @@ private func normalizedPortalSearchTitle(_ text: String) -> String {
     text.precomposedStringWithCompatibilityMapping.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
 }
 
+enum MacPortalRecentSearches {
+    private static let key = "nf.mac.portal.recentSuccessfulSearches.v1"
+    private static let limit = 5
+
+    static func load() -> [String] {
+        Array((UserDefaults.standard.stringArray(forKey: key) ?? []).prefix(limit))
+    }
+
+    static func record(_ query: String) {
+        let display = String(query.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+        let term = normalizedPortalSearchTitle(display)
+        guard !term.isEmpty else { return }
+        let unique = load().filter { normalizedPortalSearchTitle($0) != term }
+        UserDefaults.standard.set(Array(([display] + unique).prefix(limit)), forKey: key)
+    }
+
+    static func clear() {
+        UserDefaults.standard.removeObject(forKey: key)
+    }
+}
+
 struct MacPortalGlobalSearch: View {
     let webView: WKWebView?
     let repository: MacPDFLocalStorageRepository
@@ -51,6 +72,7 @@ struct MacPortalGlobalSearch: View {
 
     @FocusState private var focused: Bool
     @State private var history: [(query: String, page: MacPortalSearchPage)] = []
+    @State private var recentSearches: [String] = []
     @State private var pdfs: [MacLocalPDFDocument] = []
     @State private var selection = 0
     @State private var busy = false
@@ -93,7 +115,9 @@ struct MacPortalGlobalSearch: View {
 
     var body: some View {
         let items = results
-        let active = min(selection, max(0, items.count - 1))
+        let recent = term.isEmpty ? recentSearches : []
+        let count = items.count + recent.count
+        let active = min(selection, max(0, count - 1))
         ZStack {
             Color.black.opacity(0.36).contentShape(Rectangle()).onTapGesture { if !busy { onClose() } }
             VStack(spacing: 0) {
@@ -102,14 +126,24 @@ struct MacPortalGlobalSearch: View {
                     TextField("문서, 상세 제목, 메뉴, PDF 검색", text: $query)
                         .textFieldStyle(.plain).font(.system(size: 17)).focused($focused)
                         .accessibilityLabel("전체 검색")
-                        .onSubmit { if items.indices.contains(active) { choose(items[active]) } }
-                        .onKeyPress(.downArrow) { move(1, active: active, count: items.count); return .handled }
-                        .onKeyPress(.upArrow) { move(-1, active: active, count: items.count); return .handled }
-                    Button(action: onClose) { Image(systemName: "xmark").frame(width: 26, height: 26) }
-                        .buttonStyle(.plain).accessibilityLabel("전체 검색 닫기").disabled(busy)
+                        .onSubmit {
+                            if items.indices.contains(active) { choose(items[active]) }
+                            else if recent.indices.contains(active) { searchAgain(recent[active]) }
+                        }
+                        .onKeyPress(.downArrow) { move(1, active: active, count: count); return .handled }
+                        .onKeyPress(.upArrow) { move(-1, active: active, count: count); return .handled }
+                    if !query.isEmpty {
+                        Button { searchAgain("") } label: { Image(systemName: "xmark").frame(width: 26, height: 26) }
+                            .buttonStyle(.plain).accessibilityLabel("검색어 지우기").disabled(busy)
+                    }
+                    MacNoteFreeMark(foreground: .primary)
+                        .frame(width: 16, height: 16)
+                        .accessibilityHidden(true)
                 }.padding(14)
                 Divider()
-                if !items.isEmpty {
+                if !recent.isEmpty {
+                    recentList(recent, active: active)
+                } else if !items.isEmpty {
                     ScrollViewReader { proxy in
                         ScrollView {
                             LazyVStack(spacing: 2) {
@@ -138,7 +172,7 @@ struct MacPortalGlobalSearch: View {
                         .onChange(of: active) { _, index in if items.indices.contains(index) { proxy.scrollTo(items[index].id) } }
                     }
                 }
-                if !openError.isEmpty || !loadError.isEmpty || term.isEmpty || !ready || items.isEmpty {
+                if recent.isEmpty && (!openError.isEmpty || !loadError.isEmpty || term.isEmpty || !ready || items.isEmpty) {
                     Text(!openError.isEmpty ? openError : !loadError.isEmpty ? loadError : term.isEmpty ? "검색어를 입력하세요." : !ready ? (items.isEmpty ? "검색 중…" : "추가 결과 검색 중…") : "검색 결과가 없습니다.")
                         .font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(12)
                 }
@@ -148,13 +182,42 @@ struct MacPortalGlobalSearch: View {
             .padding(24)
             .accessibilityIdentifier("workspace.globalSearch")
         }
-        .onAppear { pdfs = repository.documents().filter { !$0.isDeleted }; focused = true }
+        .onAppear {
+            pdfs = repository.documents().filter { !$0.isDeleted }
+            recentSearches = MacPortalRecentSearches.load()
+            focused = true
+        }
         .onReceive(NotificationCenter.default.publisher(for: MacPDFLocalStorageRepository.didChangeNotification)) { _ in
             pdfs = repository.documents().filter { !$0.isDeleted }
         }
         .onChange(of: query) { _, _ in selection = 0; openError = ""; loadError = "" }
         .onExitCommand { if !busy { onClose() } }
         .task(id: term) { await lookup(term) }
+    }
+
+    private func recentList(_ queries: [String], active: Int) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("최근 검색어").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.vertical, 4)
+            ForEach(Array(queries.enumerated()), id: \.element) { index, term in
+                Button { searchAgain(term) } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "clock").frame(width: 17).foregroundStyle(.secondary)
+                        Text(term).lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10).frame(minHeight: 36)
+                    .background(index == active ? Color.primary.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).disabled(busy)
+            }
+        }.padding(6)
+    }
+
+    private func searchAgain(_ text: String) {
+        guard !busy else { return }
+        query = text
+        focused = true
     }
 
     private func move(_ step: Int, active: Int, count: Int) {
@@ -190,10 +253,15 @@ struct MacPortalGlobalSearch: View {
 
     private func choose(_ item: MacPortalSearchResult) {
         guard !busy else { return }
+        let submittedQuery = query
         busy = true; openError = ""
         Task {
             defer { busy = false }
-            do { try await onOpen(item); onClose() }
+            do {
+                try await onOpen(item)
+                MacPortalRecentSearches.record(submittedQuery)
+                onClose()
+            }
             catch { openError = error.localizedDescription }
         }
     }

@@ -147,6 +147,7 @@ final class MacAuthenticationModel: NSObject, ObservableObject, ASWebAuthenticat
         let dataTypes = WKWebsiteDataStore.allWebsiteDataTypes()
         WKWebsiteDataStore.default().removeData(ofTypes: dataTypes, modifiedSince: .distantPast) { }
         defaults.removeObject(forKey: Self.sessionKey)
+        MacPortalRecentSearches.clear()
         isAuthenticated = false
     }
 
@@ -154,6 +155,7 @@ final class MacAuthenticationModel: NSObject, ObservableObject, ASWebAuthenticat
         session?.cancel()
         isProcessing = false
         defaults.removeObject(forKey: Self.sessionKey)
+        MacPortalRecentSearches.clear()
         isAuthenticated = false
     }
 
