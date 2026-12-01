@@ -113,7 +113,7 @@ private enum PortalNumbersExportFormat: String, CaseIterable {
     var title: String { rawValue.uppercased() }
 }
 
-private struct PortalNumbersChartWebView: UIViewRepresentable {
+struct PortalAttachmentEditorWebView: UIViewRepresentable {
     let url: URL
     let session: PortalChartWebSession
 
@@ -189,7 +189,7 @@ struct PortalNumbersAttachmentView: View {
             Divider()
             ZStack(alignment: .top) {
                 if let chart {
-                    PortalNumbersChartWebView(url: chart.url, session: session)
+                    PortalAttachmentEditorWebView(url: chart.url, session: session)
                         .id(chart.url)
                         .opacity(isShowingOriginal ? 0 : 1)
                         .allowsHitTesting(!isShowingOriginal)

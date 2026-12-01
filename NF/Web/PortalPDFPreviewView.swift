@@ -447,7 +447,7 @@ struct PortalPDFPreviewView: View {
                 pdfEditorView(document: document)
             }
         case .markdown(let content):
-            PortalMarkdownAttachmentView(markdown: content, title: item.title, onClose: closePDFPreview)
+            PortalMarkdownAttachmentView(markdown: content, title: activeItem.title, source: activeItem.url, onClose: closePDFPreview)
         case .numbers(let chart):
             PortalNumbersAttachmentView(item: activeItem, chart: chart, onClose: closePDFPreview)
         case .failed(let message):

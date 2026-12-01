@@ -47,7 +47,11 @@ final class PortalMarkdownPreviewController: ObservableObject {
 struct PortalMarkdownAttachmentView: View {
     let markdown: String
     let title: String
+    let source: URL
     let onClose: () -> Void
+    @State private var editorURL: URL?
+    @State private var confirmsDiscard = false
+    @StateObject private var editorSession = PortalChartWebSession()
     @StateObject private var controller = PortalMarkdownPreviewController()
     @State private var pdfShareItem: PortalPDFShareItem?
     @State private var shareError: String?
@@ -57,7 +61,13 @@ struct PortalMarkdownAttachmentView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Button(action: onClose) {
+                Button {
+                    guard editorURL != nil else { onClose(); return }
+                    Task {
+                        if await editorSession.hasPendingMarkdownChanges() { confirmsDiscard = true }
+                        else { onClose() }
+                    }
+                } label: {
                     Image(systemName: "xmark")
                         .frame(width: 38, height: 42)
                 }
@@ -68,69 +78,45 @@ struct PortalMarkdownAttachmentView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 0)
-                Button(action: shareRenderedPDF) {
-                    Group {
-                        if isSharing { ProgressView().tint(.white) }
-                        else { Image(systemName: "square.and.arrow.up") }
+                if editorURL == nil {
+                    Menu {
+                        if let url = PortalMarkdownEditorURL.forArtifact(source, origin: PortalConfig.portalOrigin) {
+                            Button { editorURL = url } label: { Label("블록 편집", systemImage: "pencil") }
+                        }
+                        if let url = PortalMarkdownEditorURL.forArtifact(source, origin: PortalConfig.portalOrigin, mode: .preview) {
+                            Button { editorURL = url } label: { Label("문서 테마", systemImage: "paintpalette") }
+                        }
+                        if let url = PortalMarkdownEditorURL.forArtifact(source, origin: PortalConfig.portalOrigin, mode: .share) {
+                            Button { editorURL = url } label: { Label("공유하기", systemImage: "square.and.arrow.up") }
+                        }
+                        Button(action: shareRenderedPDF) {
+                            Label("PDF 외부 공유하기", systemImage: "square.and.arrow.up")
+                        }
+                        .disabled(!controller.isReady || isSharing)
+                    } label: {
+                        Image(systemName: "ellipsis").frame(width: 38, height: 42)
                     }
-                    .frame(width: 38, height: 42)
+                    .accessibilityLabel("Markdown 더보기")
                 }
-                .disabled(!controller.isReady || isSharing)
-                .accessibilityLabel("PDF 외부 공유하기")
             }
             .buttonStyle(.plain)
             .foregroundStyle(.white)
             .padding(.horizontal, 8)
             .background(Color(red: 0.11, green: 0.15, blue: 0.19))
 
-            HStack(spacing: 11) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.gray)
-                TextField("문구 검색", text: $searchQuery)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.search)
-                    .onSubmit { controller.find(searchQuery) }
-                    .onChange(of: searchQuery) { _, query in controller.find(query) }
-                    .onChange(of: controller.isReady) { _, ready in
-                        if ready { controller.find(searchQuery) }
-                    }
-                if controller.searchHasMatch == false, !searchQuery.isEmpty {
-                    Text("결과 없음").font(.caption).foregroundStyle(.gray)
-                }
-                Button {
-                    controller.find(searchQuery, backwards: true)
-                } label: {
-                    Image(systemName: "chevron.up")
-                }
-                .disabled(searchQuery.isEmpty || !controller.isReady)
-                .accessibilityLabel("이전 검색 결과")
-                Button {
-                    controller.find(searchQuery)
-                } label: {
-                    Image(systemName: "chevron.down")
-                }
-                .disabled(searchQuery.isEmpty || !controller.isReady)
-                .accessibilityLabel("다음 검색 결과")
-                Button {
-                    searchQuery = ""
-                    controller.find("")
-                } label: {
-                    Image(systemName: "xmark")
-                }
-                .disabled(searchQuery.isEmpty)
-                .accessibilityLabel("검색 닫기")
+            if let editorURL {
+                PortalAttachmentEditorWebView(url: editorURL, session: editorSession)
+                    .id(editorURL)
+            } else {
+                searchBar
+                PortalMarkdownWebView(markdown: markdown, controller: controller)
             }
-            .font(.subheadline)
-            .buttonStyle(.plain)
-            .foregroundStyle(.white)
-            .padding(.horizontal, 16)
-            .frame(height: 44)
-            .background(Color(red: 0.11, green: 0.15, blue: 0.19))
-
-            PortalMarkdownWebView(markdown: markdown, controller: controller)
         }
         .background(Color(red: 0.11, green: 0.15, blue: 0.19))
+        .alert("저장하지 않은 블록 편집 내용을 닫을까요?", isPresented: $confirmsDiscard) {
+            Button("계속 편집", role: .cancel) {}
+            Button("닫기", role: .destructive, action: onClose)
+        }
         .sheet(item: $pdfShareItem) { item in
             PortalPDFActivityView(fileURL: item.fileURL)
                 .presentationDetents([.medium, .large])
@@ -144,6 +130,53 @@ struct PortalMarkdownAttachmentView: View {
         } message: {
             Text(shareError ?? "다시 시도해 주세요.")
         }
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 11) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.gray)
+            TextField("문구 검색", text: $searchQuery)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .onSubmit { controller.find(searchQuery) }
+                .onChange(of: searchQuery) { _, query in controller.find(query) }
+                .onChange(of: controller.isReady) { _, ready in
+                    if ready { controller.find(searchQuery) }
+                }
+            if controller.searchHasMatch == false, !searchQuery.isEmpty {
+                Text("결과 없음").font(.caption).foregroundStyle(.gray)
+            }
+            Button {
+                controller.find(searchQuery, backwards: true)
+            } label: {
+                Image(systemName: "chevron.up")
+            }
+            .disabled(searchQuery.isEmpty || !controller.isReady)
+            .accessibilityLabel("이전 검색 결과")
+            Button {
+                controller.find(searchQuery)
+            } label: {
+                Image(systemName: "chevron.down")
+            }
+            .disabled(searchQuery.isEmpty || !controller.isReady)
+            .accessibilityLabel("다음 검색 결과")
+            Button {
+                searchQuery = ""
+                controller.find("")
+            } label: {
+                Image(systemName: "xmark")
+            }
+            .disabled(searchQuery.isEmpty)
+            .accessibilityLabel("검색 닫기")
+        }
+        .font(.subheadline)
+        .buttonStyle(.plain)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16)
+        .frame(height: 44)
+        .background(Color(red: 0.11, green: 0.15, blue: 0.19))
     }
 
     private func shareRenderedPDF() {

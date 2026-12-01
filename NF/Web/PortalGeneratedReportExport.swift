@@ -5,11 +5,11 @@ import WebKit
 nonisolated struct PortalGeneratedReportFile {
     let name: String
     let data: Data
-    init(_ input: [String: Any]) throws {
+    init(_ input: [String: Any], markdownAttachment: Bool = false) throws {
         guard let name = input["name"] as? String, (4...150).contains(name.count),
               !name.contains("/"), !name.contains("\\"), !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
-              name.hasSuffix(".pdf") || name.hasSuffix(".md"),
-              let encoded = input["base64"] as? String, encoded.utf8.count <= 1_000_000,
+              name.hasSuffix(".pdf") || name.hasSuffix(".md") || (markdownAttachment && name.hasSuffix(".html")),
+              let encoded = input["base64"] as? String, encoded.utf8.count <= (markdownAttachment ? 11_184_812 : 1_000_000),
               let data = Data(base64Encoded: encoded), !data.isEmpty else {
             throw NSError(domain: "NFReport", code: 1, userInfo: [NSLocalizedDescriptionKey: "파일 이름·형식·크기를 확인해 주세요."])
         }
@@ -24,9 +24,9 @@ final class PortalGeneratedReportExporter: NSObject, UIDocumentPickerDelegate {
     private var completion: CheckedContinuation<Bool, Never>?
     private var directory: URL?
 
-    func export(_ input: [String: Any], share: Bool, webView: WKWebView) async throws -> Bool {
+    func export(_ input: [String: Any], share: Bool, webView: WKWebView, markdownAttachment: Bool = false) async throws -> Bool {
         guard completion == nil else { throw NSError(domain: "NFReport", code: 2, userInfo: [NSLocalizedDescriptionKey: "현재 파일 저장·공유를 먼저 완료해 주세요."]) }
-        let file = try PortalGeneratedReportFile(input)
+        let file = try PortalGeneratedReportFile(input, markdownAttachment: markdownAttachment)
         guard var presenter = webView.window?.rootViewController else { throw NSError(domain: "NFReport", code: 3, userInfo: [NSLocalizedDescriptionKey: "파일 저장 화면을 열 수 없습니다."]) }
         while let next = presenter.presentedViewController { presenter = next }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("nf-report-\(UUID().uuidString)", isDirectory: true)
@@ -57,5 +57,31 @@ final class PortalGeneratedReportExporter: NSObject, UIDocumentPickerDelegate {
         let pending = completion; completion = nil
         if let directory { try? FileManager.default.removeItem(at: directory) }; directory = nil
         pending?.resume(returning: saved)
+    }
+}
+
+@MainActor
+final class PortalMarkdownFileDelivery: NSObject, WKScriptMessageHandlerWithReply {
+    private let viewerURL: URL
+    init(viewerURL: URL) { self.viewerURL = viewerURL }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame, let view = message.webView, let current = view.url,
+              current.scheme == "https", current.host == viewerURL.host,
+              (current.port ?? 443) == (viewerURL.port ?? 443), current.path == viewerURL.path,
+              message.frameInfo.securityOrigin.host == viewerURL.host,
+              message.frameInfo.securityOrigin.protocol == "https",
+              let body = message.body as? [String: Any] else {
+            replyHandler(nil, "Markdown 파일 화면을 확인하지 못했습니다."); return
+        }
+        Task {
+            do {
+                let saved = try await PortalGeneratedReportExporter.shared.export(
+                    body, share: body["share"] as? Bool == true, webView: view, markdownAttachment: true
+                )
+                replyHandler(["saved": saved], nil)
+            } catch { replyHandler(["error": error.localizedDescription], nil) }
+        }
     }
 }

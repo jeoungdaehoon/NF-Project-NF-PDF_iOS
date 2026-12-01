@@ -1,6 +1,9 @@
 import Combine
 import Foundation
 import WebKit
+#if os(macOS)
+import AppKit
+#endif
 
 /// Own the chart editor across attachment viewer layout and fullscreen changes.
 @MainActor
@@ -12,6 +15,11 @@ final class PortalChartWebSession: ObservableObject {
         if let webView, requestedURL == url { return webView }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
+        if url.path.hasPrefix("/markdown/files/") {
+            configuration.userContentController.addScriptMessageHandler(
+                PortalMarkdownFileDelivery(viewerURL: url), contentWorld: .page, name: "NFMarkdownFile"
+            )
+        }
         let view = WKWebView(frame: .zero, configuration: configuration)
         requestedURL = url
         webView = view
@@ -68,6 +76,14 @@ final class PortalChartWebSession: ObservableObject {
         ) as? Bool) == true
     }
 
+    func hasPendingMarkdownChanges() async -> Bool {
+        guard let webView, let requestedURL, Self.matches(webView.url, chart: requestedURL) else { return false }
+        return (try? await webView.callAsyncJavaScript(
+            "return window.__nfMarkdownHasUnsavedChanges?.() === true;",
+            arguments: [:], in: nil, contentWorld: .page
+        ) as? Bool) == true
+    }
+
     private static func matches(_ loaded: URL?, chart: URL) -> Bool {
         guard let loaded, let actual = URLComponents(url: loaded, resolvingAgainstBaseURL: false),
               let expected = URLComponents(url: chart, resolvingAgainstBaseURL: false) else { return false }
@@ -80,3 +96,80 @@ final class PortalChartWebSession: ObservableObject {
         NSError(domain: "NF.ChartWebSession", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
 }
+
+enum PortalMarkdownEditorURL {
+    enum Mode { case preview, edit, share }
+
+    static func forArtifact(_ source: URL, origin: String, mode: Mode = .edit) -> URL? {
+        guard let file = URLComponents(url: source, resolvingAgainstBaseURL: false),
+              var portal = URLComponents(string: origin),
+              file.scheme == portal.scheme, file.host == portal.host, file.port == portal.port,
+              file.user == nil, file.password == nil,
+              file.percentEncodedPath.range(of: #"^/api/artifacts/files/[A-Za-z0-9_-]{1,120}$"#, options: .regularExpression) != nil else { return nil }
+        portal.path = "/markdown/files/" + source.lastPathComponent
+        var query = [URLQueryItem(name: "embedded", value: "1"), URLQueryItem(name: "native", value: "1")]
+        if mode == .edit { query.append(URLQueryItem(name: "edit", value: "1")) }
+        if mode == .share { query.append(URLQueryItem(name: "share", value: "1")) }
+        portal.queryItems = query
+        return portal.url
+    }
+}
+
+#if os(macOS)
+@MainActor
+private final class PortalMarkdownFileDelivery: NSObject, WKScriptMessageHandlerWithReply {
+    private let viewerURL: URL
+    private var picker: NSSharingServicePicker?
+    private var savePending = false
+
+    init(viewerURL: URL) { self.viewerURL = viewerURL }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame, let view = message.webView, let window = view.window, let current = view.url,
+              current.scheme == "https", current.host == viewerURL.host,
+              (current.port ?? 443) == (viewerURL.port ?? 443), current.path == viewerURL.path,
+              message.frameInfo.securityOrigin.host == viewerURL.host,
+              message.frameInfo.securityOrigin.protocol == "https",
+              let body = message.body as? [String: Any], let name = body["name"] as? String,
+              (4...150).contains(name.count), !name.contains("/"), !name.contains("\\"),
+              !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+              ["pdf", "md", "html"].contains((name as NSString).pathExtension),
+              let encoded = body["base64"] as? String, encoded.utf8.count <= 11_184_812,
+              let data = Data(base64Encoded: encoded), !data.isEmpty else {
+            replyHandler(nil, "공유할 Markdown 파일을 확인하지 못했습니다."); return
+        }
+        if body["share"] as? Bool == true {
+            do {
+                let base = FileManager.default.temporaryDirectory.appendingPathComponent("nf-markdown-share", isDirectory: true)
+                let folder = base.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                for old in (try? FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: [.creationDateKey])) ?? [] {
+                    if let created = try? old.resourceValues(forKeys: [.creationDateKey]).creationDate,
+                       Date().timeIntervalSince(created) > 86_400 {
+                        try? FileManager.default.removeItem(at: old)
+                    }
+                }
+                let file = folder.appendingPathComponent(name)
+                do { try data.write(to: file, options: .atomic) }
+                catch { try? FileManager.default.removeItem(at: folder); throw error }
+                let picker = NSSharingServicePicker(items: [file])
+                self.picker = picker
+                picker.show(relativeTo: NSRect(x: view.bounds.maxX - 20, y: view.bounds.midY, width: 1, height: 1), of: view, preferredEdge: .minY)
+                replyHandler(["saved": true], nil)
+            } catch { replyHandler(["error": "공유 파일을 준비하지 못했습니다."], nil) }
+        } else {
+            guard !savePending else { replyHandler(["error": "파일 저장을 먼저 완료해 주세요."], nil); return }
+            savePending = true
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = name
+            panel.beginSheetModal(for: window) { [weak self] result in
+                self?.savePending = false
+                guard result == .OK, let url = panel.url else { replyHandler(["saved": false], nil); return }
+                do { try data.write(to: url, options: .atomic); replyHandler(["saved": true], nil) }
+                catch { replyHandler(["error": "파일을 저장하지 못했습니다."], nil) }
+            }
+        }
+    }
+}
+#endif

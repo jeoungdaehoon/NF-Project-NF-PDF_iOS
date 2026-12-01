@@ -640,6 +640,9 @@ struct MacRemotePDFPreviewView: View {
     @State private var storedPDF: MacLocalPDFDocument?
     @State private var image: NSImage?
     @State private var markdown: String?
+    @State private var markdownEditorURL: URL?
+    @State private var confirmsMarkdownClose = false
+    @StateObject private var markdownSession = PortalChartWebSession()
     @State private var quickLookFile: MacAttachmentQuickLookFile?
     @State private var numbersWorkbook: MacNumbersWorkbook?
     @State private var chartURL: URL?
@@ -744,7 +747,27 @@ struct MacRemotePDFPreviewView: View {
                             }
                             .accessibilityIdentifier("attachment.viewer.fullscreen")
                         }
-                        if markdown != nil {
+                        if markdown != nil, markdownEditorURL == nil,
+                           let editor = PortalMarkdownEditorURL.forArtifact(request.url, origin: MacPortalConfig.origin) {
+                            MacAttachmentMenuRow(title: "블록 편집", systemImage: "pencil", isEnabled: true) {
+                                isMoreMenuPresented = false
+                                markdownEditorURL = editor
+                            }
+                            .accessibilityIdentifier("attachment.viewer.markdown.edit")
+                            if let preview = PortalMarkdownEditorURL.forArtifact(request.url, origin: MacPortalConfig.origin, mode: .preview) {
+                                MacAttachmentMenuRow(title: "문서 테마", systemImage: "paintpalette", isEnabled: true) {
+                                    isMoreMenuPresented = false
+                                    markdownEditorURL = preview
+                                }
+                            }
+                            if let share = PortalMarkdownEditorURL.forArtifact(request.url, origin: MacPortalConfig.origin, mode: .share) {
+                                MacAttachmentMenuRow(title: "공유하기", systemImage: "square.and.arrow.up", isEnabled: true) {
+                                    isMoreMenuPresented = false
+                                    markdownEditorURL = share
+                                }
+                            }
+                        }
+                        if markdown != nil, markdownEditorURL == nil {
                             MacAttachmentMenuRow(
                                 title: markdownPreviewController.isSharing ? "PDF 생성 중…" : "PDF 외부 공유하기",
                                 systemImage: "square.and.arrow.up",
@@ -793,7 +816,7 @@ struct MacRemotePDFPreviewView: View {
             .padding(.horizontal, 16)
             .frame(height: 48)
             Divider()
-            if markdown != nil {
+            if markdown != nil, markdownEditorURL == nil {
                 HStack(spacing: 12) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
@@ -882,6 +905,9 @@ struct MacRemotePDFPreviewView: View {
                             .scaledToFit()
                             .padding(20)
                     }
+                } else if let markdownEditorURL {
+                    MacNumbersChartWebView(url: markdownEditorURL, session: markdownSession)
+                        .id(markdownEditorURL)
                 } else if let markdown {
                     MacMarkdownPreviewView(markdown: markdown, controller: markdownPreviewController)
                 } else if let chartURL {
@@ -955,6 +981,10 @@ struct MacRemotePDFPreviewView: View {
         } message: {
             Text(chartFileError ?? "")
         }
+        .alert("저장하지 않은 블록 편집 내용을 닫을까요?", isPresented: $confirmsMarkdownClose) {
+            Button("계속 편집", role: .cancel) {}
+            Button("닫기", role: .destructive) { onClose() }
+        }
         .alert("NF 차트 저장", isPresented: $chartSaveError) {
             Button("확인", role: .cancel) {}
         } message: {
@@ -1009,6 +1039,15 @@ struct MacRemotePDFPreviewView: View {
         else if isFullscreen { onToggleFullscreen?() }
         else if isPaneExpanded { onTogglePaneExpanded?() }
         else if isDetailPDF { returnToDetailPage() }
+        else if markdownEditorURL != nil {
+            guard !isReturningToDetail else { return }
+            isReturningToDetail = true
+            Task {
+                defer { isReturningToDetail = false }
+                if await markdownSession.hasPendingMarkdownChanges() { confirmsMarkdownClose = true }
+                else { onClose() }
+            }
+        }
         else if let chartURL {
             guard !isReturningToDetail else { return }
             isReturningToDetail = true
@@ -1055,6 +1094,7 @@ struct MacRemotePDFPreviewView: View {
     private func load() async {
         chartFileAction?.cancel()
         chartOriginal = nil
+        markdownEditorURL = nil
         chartFileError = nil
         isConvertedPowerPoint = false
         pdfDocument = nil; storedPDF = nil; image = nil; markdown = nil; quickLookFile = nil; csvDocument = nil; isParsingCSV = false
