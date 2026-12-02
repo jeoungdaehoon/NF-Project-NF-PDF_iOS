@@ -52,11 +52,36 @@ private func portalSearchPrefix(_ text: String, limit: Int = portalSearchQueryLi
     })
 }
 
+private let portalSearchSeparator = ",  "
+private let portalSearchSeparatorPattern = try! NSRegularExpression(pattern: "[,，][ \u{00a0}]{2}")
+
+private func distinctPortalSearchPhrases(_ phrases: [String]) -> [String] {
+    var seen = Set<String>()
+    return phrases.filter { phrase in
+        let key = normalizedPortalSearchTitle(phrase)
+        return !key.isEmpty && seen.insert(key).inserted
+    }
+}
+
 private func portalSearchDraft(_ query: String) -> (phrases: [String], draft: String) {
+    var start = query.startIndex
+    var phrases: [String] = []
+    for match in portalSearchSeparatorPattern.matches(in: query, range: NSRange(query.startIndex..<query.endIndex, in: query)) {
+        guard let range = Range(match.range, in: query) else { continue }
+        phrases.append(query[start..<range.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines))
+        start = range.upperBound
+    }
+    return (distinctPortalSearchPhrases(phrases), String(query[start...]))
+}
+
+private func joinPortalSearchDraft(_ phrases: [String], _ draft: String) -> String {
+    (phrases + [draft]).joined(separator: portalSearchSeparator)
+}
+
+private func restoreLegacyPortalSearchDraft(_ query: String) -> String {
     let parts = query.split(omittingEmptySubsequences: false) { $0 == "," || $0 == "，" }
-    let phrases = parts.dropLast().map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-    let draft = parts.last ?? ""
-    return (phrases, String(parts.count > 1 ? draft.drop(while: \.isWhitespace) : draft))
+    let phrases = parts.dropLast().map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+    return joinPortalSearchDraft(distinctPortalSearchPhrases(phrases), parts.last?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
 }
 
 private func normalizedPortalSearchQuery(_ query: String) -> String {
@@ -73,15 +98,19 @@ private func portalSearchTerms(_ query: String) -> [String] {
 }
 
 enum MacPortalRecentSearches {
-    private static let key = "nf.mac.portal.recentSuccessfulSearches.v1"
+    private static let legacyKey = "nf.mac.portal.recentSuccessfulSearches.v1"
+    private static let key = "nf.mac.portal.recentSuccessfulSearches.v2"
     private static let limit = 5
 
     static func load() -> [String] {
-        Array((UserDefaults.standard.stringArray(forKey: key) ?? []).prefix(limit))
+        let saved = UserDefaults.standard.stringArray(forKey: key)
+            ?? UserDefaults.standard.stringArray(forKey: legacyKey)?.map(restoreLegacyPortalSearchDraft) ?? []
+        return Array(saved.prefix(limit))
     }
 
     static func record(_ query: String) {
-        let display = portalSearchPrefix(query.trimmingCharacters(in: .whitespacesAndNewlines))
+        let input = portalSearchDraft(query)
+        let display = joinPortalSearchDraft(input.phrases, input.draft.trimmingCharacters(in: .whitespacesAndNewlines))
         let term = normalizedPortalSearchQuery(display)
         guard !term.isEmpty else { return }
         let unique = load().filter { normalizedPortalSearchQuery($0) != term }
@@ -90,6 +119,7 @@ enum MacPortalRecentSearches {
 
     static func clear() {
         UserDefaults.standard.removeObject(forKey: key)
+        UserDefaults.standard.removeObject(forKey: legacyKey)
     }
 }
 
@@ -101,7 +131,7 @@ struct MacPortalGlobalSearch: View {
     let onOpen: (MacPortalSearchResult) async throws -> Void
     let onClose: () -> Void
 
-    @FocusState private var focused: Bool
+    @State private var focusRequest = 0
     @State private var history: [(query: String, page: MacPortalSearchPage)] = []
     @State private var recentSearches: [String] = []
     @State private var pdfs: [MacLocalPDFDocument] = []
@@ -211,7 +241,7 @@ struct MacPortalGlobalSearch: View {
         .onAppear {
             pdfs = repository.documents().filter { !$0.isDeleted }
             recentSearches = MacPortalRecentSearches.load()
-            focused = true
+            focusRequest += 1
         }
         .onReceive(NotificationCenter.default.publisher(for: MacPDFLocalStorageRepository.didChangeNotification)) { _ in
             pdfs = repository.documents().filter { !$0.isDeleted }
@@ -223,7 +253,6 @@ struct MacPortalGlobalSearch: View {
 
     private func searchField(active: Int, count: Int, onSubmit: @escaping () -> Void) -> some View {
         let input = portalSearchDraft(query)
-        let text = Binding(get: { portalSearchDraft(query).draft }, set: updateSearchDraft)
         return VStack(alignment: .leading, spacing: 6) {
             if !input.phrases.isEmpty {
                 ScrollView(.horizontal) {
@@ -250,26 +279,30 @@ struct MacPortalGlobalSearch: View {
                 .frame(height: 24)
                 .scrollIndicators(.hidden)
             }
-            TextField(input.phrases.isEmpty ? "문서, 상세 제목, 달력 일정, 메뉴, PDF 검색" : "검색어 추가", text: text)
-                .textFieldStyle(.plain).font(.system(size: 14)).focused($focused)
-                .accessibilityLabel("전체 검색")
-                .onSubmit(onSubmit)
-                .onKeyPress(.downArrow) { move(1, active: active, count: count); return .handled }
-                .onKeyPress(.upArrow) { move(-1, active: active, count: count); return .handled }
-                .onKeyPress(.delete) {
-                    guard !busy, input.draft.isEmpty, !input.phrases.isEmpty else { return .ignored }
-                    removePhrase(input.phrases.count - 1)
-                    return .handled
+            MacPortalSearchInput(
+                value: input.draft,
+                placeholder: input.phrases.isEmpty ? "문서, 상세 제목, 달력 일정, 메뉴, PDF 검색" : "검색어 추가",
+                focusRequest: focusRequest,
+                onEdit: updateSearchDraft,
+                onSubmit: onSubmit,
+                onMove: { move($0, active: active, count: count) },
+                onDeleteEmpty: {
+                    guard !busy, let last = input.phrases.indices.last else { return false }
+                    removePhrase(last)
+                    return true
                 }
+            )
+            .frame(minHeight: 20)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func updateSearchDraft(_ value: String) {
+    private func updateSearchDraft(_ value: String) -> String {
         let existing = portalSearchDraft(query).phrases
-        let prefix = (existing + [""]).joined(separator: ",")
+        let prefix = joinPortalSearchDraft(existing, "")
         let added = portalSearchDraft(portalSearchPrefix(value, limit: portalSearchQueryLimit - prefix.utf16.count))
-        query = (existing + added.phrases + [added.draft]).joined(separator: ",")
+        query = joinPortalSearchDraft(distinctPortalSearchPhrases(existing + added.phrases), added.draft)
+        return added.draft
     }
 
     private func removePhrase(_ index: Int) {
@@ -277,7 +310,7 @@ struct MacPortalGlobalSearch: View {
         guard input.phrases.indices.contains(index) else { return }
         var phrases = input.phrases
         phrases.remove(at: index)
-        searchAgain((phrases + [input.draft]).joined(separator: ","))
+        searchAgain(joinPortalSearchDraft(phrases, input.draft))
     }
 
     private func recentList(_ queries: [String], active: Int) -> some View {
@@ -303,7 +336,7 @@ struct MacPortalGlobalSearch: View {
     private func searchAgain(_ text: String) {
         guard !busy else { return }
         query = text
-        focused = true
+        focusRequest += 1
     }
 
     private func move(_ step: Int, active: Int, count: Int) {
@@ -354,6 +387,105 @@ struct MacPortalGlobalSearch: View {
     }
 }
 
+/// Edit through the field editor so updates never replace a marked IME range.
+private struct MacPortalSearchInput: NSViewRepresentable {
+    let value: String
+    let placeholder: String
+    let focusRequest: Int
+    let onEdit: (String) -> String
+    let onSubmit: () -> Void
+    let onMove: (Int) -> Void
+    let onDeleteEmpty: () -> Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField(string: value)
+        field.delegate = context.coordinator
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.maximumNumberOfLines = 1
+        field.font = .systemFont(ofSize: 14)
+        field.setAccessibilityLabel("전체 검색")
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        field.placeholderString = placeholder
+        let editor = field.currentEditor() as? NSTextView
+        if editor?.hasMarkedText() != true, (editor?.string ?? field.stringValue) != value {
+            coordinator.consumed = nil
+            coordinator.replaceDraft(in: field, with: value)
+        }
+        guard coordinator.focusRequest != focusRequest else { return }
+        coordinator.focusRequest = focusRequest
+        coordinator.consumed = nil
+        DispatchQueue.main.async { [weak field] in
+            guard let field, let window = field.window else { return }
+            if window.firstResponder !== field.currentEditor() || field.currentEditor() == nil {
+                window.makeFirstResponder(field)
+            }
+            if let editor = field.currentEditor() as? NSTextView, !editor.hasMarkedText() {
+                editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: MacPortalSearchInput
+        var focusRequest: Int?
+        var consumed: (raw: String, remainder: String)?
+        private var updating = false
+
+        init(_ parent: MacPortalSearchInput) { self.parent = parent }
+
+        func controlTextDidBeginEditing(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField, let editor = field.currentEditor() as? NSTextView else { return }
+            editor.isAutomaticTextReplacementEnabled = false
+            editor.isAutomaticSpellingCorrectionEnabled = false
+        }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard !updating, let field = notification.object as? NSTextField,
+                  let editor = field.currentEditor() as? NSTextView, !editor.hasMarkedText() else { return }
+            let raw = editor.string
+            if let consumed, raw == consumed.raw || raw == consumed.remainder {
+                if raw != consumed.remainder { replaceDraft(in: field, with: consumed.remainder) }
+                return
+            }
+            consumed = nil
+            let remainder = parent.onEdit(raw)
+            if remainder != raw {
+                consumed = (raw, remainder)
+                replaceDraft(in: field, with: remainder)
+            }
+        }
+
+        func replaceDraft(in field: NSTextField, with value: String) {
+            updating = true
+            defer { updating = false }
+            field.stringValue = value
+            if let editor = field.currentEditor() as? NSTextView {
+                if editor.string != value { editor.string = value }
+                editor.setSelectedRange(NSRange(location: value.utf16.count, length: 0))
+            }
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard !textView.hasMarkedText() else { return false }
+            switch selector {
+            case #selector(NSResponder.insertNewline(_:)): parent.onSubmit(); return true
+            case #selector(NSResponder.moveDown(_:)): parent.onMove(1); return true
+            case #selector(NSResponder.moveUp(_:)): parent.onMove(-1); return true
+            case #selector(NSResponder.deleteBackward(_:)) where textView.string.isEmpty: return parent.onDeleteEmpty()
+            default: return false
+            }
+        }
+    }
+}
+
 /// A split workspace has two WebKit responders. The owning window handles the
 /// shortcut before either pane or the PDF editor can consume it.
 struct MacPortalSearchShortcut: NSViewRepresentable {
@@ -374,7 +506,10 @@ struct MacPortalSearchShortcut: NSViewRepresentable {
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, let window = self.window, event.window === window else { return event }
-                if event.keyCode == 53, self.dismiss?() == true { return nil }
+                if event.keyCode == 53 {
+                    if (window.firstResponder as? NSTextView)?.hasMarkedText() == true { return event }
+                    if self.dismiss?() == true { return nil }
+                }
                 let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
                 guard flags.contains(.command) != flags.contains(.control),
                       !flags.contains(.shift), !flags.contains(.option),
