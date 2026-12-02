@@ -76,6 +76,33 @@ final class PortalChartWebSession: ObservableObject {
         ) as? Bool) == true
     }
 
+    #if os(macOS)
+    func find(in url: URL) async throws {
+        guard let webView, requestedURL == url, Self.matches(webView.url, chart: url) else {
+            throw Self.failure("NF 차트를 불러온 뒤 다시 검색해 주세요.")
+        }
+        webView.window?.makeFirstResponder(webView)
+        let opened = try await webView.callAsyncJavaScript(
+            """
+            const chart = document.querySelector('main[data-nf-chart-file]');
+            if (chart?.dataset.nfChartFile !== sourceId) return false;
+            const editor = Array.from(chart.querySelectorAll('[data-rich-editor="true"]'))
+                .find(node => node.dataset.editorId === 'chart-file-' + sourceId);
+            const table = Array.from(editor?.querySelectorAll('[data-rich-table="true"]') ?? [])
+                .find(node => node.closest('[data-rich-editor]') === editor);
+            if (!table) return false;
+            editor.dispatchEvent(new CustomEvent('hlp-table-action', {detail: {action: 'search', table}}));
+            return true;
+            """,
+            arguments: ["sourceId": url.lastPathComponent], in: nil, contentWorld: .page
+        )
+        try Task.checkCancellation()
+        guard self.webView === webView, Self.matches(webView.url, chart: url), opened as? Bool == true else {
+            throw Self.failure("검색할 NF 차트를 찾지 못했습니다. 차트 내용을 확인해 주세요.")
+        }
+    }
+    #endif
+
     func hasPendingMarkdownChanges() async -> Bool {
         guard let webView, let requestedURL, Self.matches(webView.url, chart: requestedURL) else { return false }
         return (try? await webView.callAsyncJavaScript(

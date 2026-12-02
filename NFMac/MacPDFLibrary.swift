@@ -712,6 +712,16 @@ struct MacRemotePDFPreviewView: View {
                     .frame(width: 22, height: 22)
                     .help("Numbers 문구 검색 ⌘F")
                 }
+                if let chartURL, chartOriginal == nil {
+                    MacPDFActionButton(title: "", symbol: "magnifyingglass", identifier: "attachment.viewer.chart.find", accessibilityTitle: "NF 차트 검색 ⌘F") {
+                        runChartFileAction("차트 검색을 여는 중…") {
+                            try await chartSession.find(in: chartURL)
+                        }
+                    }
+                    .frame(width: 30, height: 30)
+                    .disabled(chartFileAction != nil)
+                    .help("NF 차트 검색 ⌘F")
+                }
                 Button {
                     isMoreMenuPresented.toggle()
                 } label: {
