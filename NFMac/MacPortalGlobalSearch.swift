@@ -42,6 +42,36 @@ private func normalizedPortalSearchTitle(_ text: String) -> String {
     text.precomposedStringWithCompatibilityMapping.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
 }
 
+private let portalSearchQueryLimit = 80
+
+private func portalSearchPrefix(_ text: String, limit: Int = portalSearchQueryLimit) -> String {
+    var remaining = limit
+    return String(text.prefix { character in
+        remaining -= String(character).utf16.count
+        return remaining >= 0
+    })
+}
+
+private func portalSearchDraft(_ query: String) -> (phrases: [String], draft: String) {
+    let parts = query.split(omittingEmptySubsequences: false) { $0 == "," || $0 == "，" }
+    let phrases = parts.dropLast().map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    let draft = parts.last ?? ""
+    return (phrases, String(parts.count > 1 ? draft.drop(while: \.isWhitespace) : draft))
+}
+
+private func normalizedPortalSearchQuery(_ query: String) -> String {
+    let parts = normalizedPortalSearchTitle(query).split(separator: ",", omittingEmptySubsequences: false)
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+    return portalSearchPrefix(parts.drop(while: \.isEmpty).joined(separator: ","))
+}
+
+private func portalSearchTerms(_ query: String) -> [String] {
+    if query.contains(",") {
+        return query.split(separator: ",").map { $0.replacingOccurrences(of: " ", with: "") }.filter { !$0.isEmpty }
+    }
+    return query.split(separator: " ").map(String.init)
+}
+
 enum MacPortalRecentSearches {
     private static let key = "nf.mac.portal.recentSuccessfulSearches.v1"
     private static let limit = 5
@@ -51,10 +81,10 @@ enum MacPortalRecentSearches {
     }
 
     static func record(_ query: String) {
-        let display = String(query.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
-        let term = normalizedPortalSearchTitle(display)
+        let display = portalSearchPrefix(query.trimmingCharacters(in: .whitespacesAndNewlines))
+        let term = normalizedPortalSearchQuery(display)
         guard !term.isEmpty else { return }
-        let unique = load().filter { normalizedPortalSearchTitle($0) != term }
+        let unique = load().filter { normalizedPortalSearchQuery($0) != term }
         UserDefaults.standard.set(Array(([display] + unique).prefix(limit)), forKey: key)
     }
 
@@ -80,13 +110,13 @@ struct MacPortalGlobalSearch: View {
     @State private var loadError = ""
     @State private var openError = ""
 
-    private var term: String { String(normalizedPortalSearchTitle(query).prefix(80)) }
+    private var term: String { normalizedPortalSearchQuery(query) }
     private var exact: MacPortalSearchPage? { history.last { $0.query == term }?.page }
     private var coveringPage: MacPortalSearchPage? {
-        let words = term.split(separator: " ")
+        let terms = portalSearchTerms(term)
         return history.last { entry in
-            entry.query != term && entry.page.complete && entry.query.split(separator: " ").allSatisfy { previous in
-                words.contains { $0.contains(previous) }
+            entry.query != term && entry.page.complete && portalSearchTerms(entry.query).allSatisfy { previous in
+                terms.contains { $0.contains(previous) }
             }
         }?.page
     }
@@ -94,10 +124,10 @@ struct MacPortalGlobalSearch: View {
 
     private var results: [MacPortalSearchResult] {
         guard !term.isEmpty else { return [] }
-        let words = term.split(separator: " ")
+        let terms = portalSearchTerms(term)
         func matches(_ title: String) -> Bool {
             let compact = normalizedPortalSearchTitle(title).replacingOccurrences(of: " ", with: "")
-            return words.allSatisfy { compact.contains($0) }
+            return terms.allSatisfy { compact.contains($0) }
         }
         let library = includesLibrary && matches("파일 리스트 PDF 문서함")
             ? [MacPortalSearchResult(id: "pdf-library", title: "파일 리스트", kind: "library")] : []
@@ -124,15 +154,10 @@ struct MacPortalGlobalSearch: View {
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("문서, 상세 제목, 달력 일정, 메뉴, PDF 검색", text: $query)
-                        .textFieldStyle(.plain).font(.system(size: 17)).focused($focused)
-                        .accessibilityLabel("전체 검색")
-                        .onSubmit {
-                            if items.indices.contains(active) { choose(items[active]) }
-                            else if recent.indices.contains(active) { searchAgain(recent[active]) }
-                        }
-                        .onKeyPress(.downArrow) { move(1, active: active, count: count); return .handled }
-                        .onKeyPress(.upArrow) { move(-1, active: active, count: count); return .handled }
+                    searchField(active: active, count: count) {
+                        if items.indices.contains(active) { choose(items[active]) }
+                        else if recent.indices.contains(active) { searchAgain(recent[active]) }
+                    }
                     if !query.isEmpty {
                         Button { searchAgain("") } label: { Image(systemName: "xmark").frame(width: 26, height: 26) }
                             .buttonStyle(.plain).accessibilityLabel("검색어 지우기").disabled(busy)
@@ -196,6 +221,65 @@ struct MacPortalGlobalSearch: View {
         .task(id: term) { await lookup(term) }
     }
 
+    private func searchField(active: Int, count: Int, onSubmit: @escaping () -> Void) -> some View {
+        let input = portalSearchDraft(query)
+        let text = Binding(get: { portalSearchDraft(query).draft }, set: updateSearchDraft)
+        return VStack(alignment: .leading, spacing: 6) {
+            if !input.phrases.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 4) {
+                        ForEach(Array(input.phrases.enumerated()), id: \.offset) { index, phrase in
+                            HStack(spacing: 4) {
+                                Text(phrase).lineLimit(1)
+                                Button { removePhrase(index) } label: {
+                                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+                                        .frame(width: 20, height: 22)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("\(phrase) 검색어 삭제")
+                                .disabled(busy)
+                            }
+                            .font(.system(size: 12))
+                            .padding(.leading, 8).padding(.trailing, 2)
+                            .background(Color.primary.opacity(0.10), in: Capsule())
+                            .help(phrase)
+                        }
+                    }
+                }
+                .frame(height: 24)
+                .scrollIndicators(.hidden)
+            }
+            TextField(input.phrases.isEmpty ? "문서, 상세 제목, 달력 일정, 메뉴, PDF 검색" : "검색어 추가", text: text)
+                .textFieldStyle(.plain).font(.system(size: 14)).focused($focused)
+                .accessibilityLabel("전체 검색")
+                .onSubmit(onSubmit)
+                .onKeyPress(.downArrow) { move(1, active: active, count: count); return .handled }
+                .onKeyPress(.upArrow) { move(-1, active: active, count: count); return .handled }
+                .onKeyPress(.delete) {
+                    guard !busy, input.draft.isEmpty, !input.phrases.isEmpty else { return .ignored }
+                    removePhrase(input.phrases.count - 1)
+                    return .handled
+                }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func updateSearchDraft(_ value: String) {
+        let existing = portalSearchDraft(query).phrases
+        let prefix = (existing + [""]).joined(separator: ",")
+        let added = portalSearchDraft(portalSearchPrefix(value, limit: portalSearchQueryLimit - prefix.utf16.count))
+        query = (existing + added.phrases + [added.draft]).joined(separator: ",")
+    }
+
+    private func removePhrase(_ index: Int) {
+        let input = portalSearchDraft(query)
+        guard input.phrases.indices.contains(index) else { return }
+        var phrases = input.phrases
+        phrases.remove(at: index)
+        searchAgain((phrases + [input.draft]).joined(separator: ","))
+    }
+
     private func recentList(_ queries: [String], active: Int) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("최근 검색어").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.vertical, 4)
@@ -203,7 +287,8 @@ struct MacPortalGlobalSearch: View {
                 Button { searchAgain(term) } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "clock").frame(width: 17).foregroundStyle(.secondary)
-                        Text(term).lineLimit(1)
+                        let input = portalSearchDraft(term)
+                        Text((input.phrases + [input.draft]).filter { !$0.isEmpty }.joined(separator: ", ")).lineLimit(1)
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 10).frame(minHeight: 36)
@@ -230,6 +315,7 @@ struct MacPortalGlobalSearch: View {
         guard !query.isEmpty, !ready else { return }
         do {
             try await Task.sleep(for: .milliseconds(140))
+            guard query == term, !ready else { return }
             guard let webView, let url = webView.url, url.scheme == "https", MacPortalConfig.isPortalURL(url) else {
                 throw CocoaError(.fileReadNoPermission)
             }
@@ -290,7 +376,7 @@ struct MacPortalSearchShortcut: NSViewRepresentable {
                 guard let self, let window = self.window, event.window === window else { return event }
                 if event.keyCode == 53, self.dismiss?() == true { return nil }
                 let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-                guard flags.contains(.command) || flags.contains(.control),
+                guard flags.contains(.command) != flags.contains(.control),
                       !flags.contains(.shift), !flags.contains(.option),
                       event.keyCode == 40 || event.charactersIgnoringModifiers?.lowercased() == "k" else { return event }
                 self.open?()
