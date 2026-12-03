@@ -284,6 +284,9 @@ struct MacPortalGlobalSearch: View {
                 placeholder: input.phrases.isEmpty ? "문서, 상세 제목, 달력 일정, 메뉴, PDF 검색" : "검색어 추가",
                 focusRequest: focusRequest,
                 onEdit: updateSearchDraft,
+                onConfirm: { phrase in
+                    query = joinPortalSearchDraft(distinctPortalSearchPhrases(portalSearchDraft(query).phrases + [phrase]), "")
+                },
                 onSubmit: onSubmit,
                 onMove: { move($0, active: active, count: count) },
                 onDeleteEmpty: {
@@ -393,6 +396,7 @@ private struct MacPortalSearchInput: NSViewRepresentable {
     let placeholder: String
     let focusRequest: Int
     let onEdit: (String) -> String
+    let onConfirm: (String) -> Void
     let onSubmit: () -> Void
     let onMove: (Int) -> Void
     let onDeleteEmpty: () -> Bool
@@ -403,6 +407,7 @@ private struct MacPortalSearchInput: NSViewRepresentable {
         let field = NSTextField(string: value)
         field.delegate = context.coordinator
         field.isBezeled = false
+        field.focusRingType = .none
         field.drawsBackground = false
         field.maximumNumberOfLines = 1
         field.font = .systemFont(ofSize: 14)
@@ -476,6 +481,13 @@ private struct MacPortalSearchInput: NSViewRepresentable {
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
             guard !textView.hasMarkedText() else { return false }
             switch selector {
+            case #selector(NSResponder.insertTab(_:)):
+                let phrase = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !phrase.isEmpty, let field = control as? NSTextField else { return false }
+                consumed = nil
+                parent.onConfirm(phrase)
+                replaceDraft(in: field, with: "")
+                return true
             case #selector(NSResponder.insertNewline(_:)): parent.onSubmit(); return true
             case #selector(NSResponder.moveDown(_:)): parent.onMove(1); return true
             case #selector(NSResponder.moveUp(_:)): parent.onMove(-1); return true
