@@ -321,6 +321,10 @@ struct MacPDFLibraryView: View {
     var editorDirectory: URL?
     var onRequestClose: (() -> Void)?
     var onSelectDocument: ((MacLocalPDFDocument) -> Void)?
+    var onSelectChart: (MacPDFRemoteRequest) -> Void
+    @State private var charts: [MacNumbersChartFile.LibraryItem] = []
+    @State private var chartLoadFailed = false
+    @State private var chartRevision = 0
     @State private var section: MacPDFLibrarySection = .all
     @State private var searchText = ""
     @State private var documents: [MacLocalPDFDocument] = []
@@ -346,7 +350,7 @@ struct MacPDFLibraryView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("닫기")
                 .accessibilityIdentifier("pdf.library.close")
-                Text("PDF 문서함").font(.headline)
+                Text("파일 리스트").font(.headline)
                 Spacer()
                 Button("Drive", systemImage: "icloud") { isImporterPresented = true }
                     .buttonStyle(.borderless)
@@ -411,54 +415,48 @@ struct MacPDFLibraryView: View {
             .padding(12)
             Divider()
 
-            if visibleDocuments.isEmpty {
+            if chartLoadFailed && section == .all {
+                Text("차트 목록을 불러오지 못했습니다.").font(.caption).foregroundStyle(.secondary)
+            }
+            if visibleDocuments.isEmpty && visibleCharts.isEmpty {
                 ContentUnavailableView(
-                    section == .trash ? "휴지통이 비어 있습니다" : "저장된 PDF가 없습니다",
+                    section == .trash ? "휴지통이 비어 있습니다" : "표시할 파일이 없습니다",
                     systemImage: section == .trash ? "trash" : "doc.richtext",
                     description: Text("PDF 가져오기를 누르거나 포털의 PDF 파일을 열어 저장할 수 있습니다.")
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(visibleDocuments) { document in
-                    Button {
-                        openDocument(document)
-                    } label: {
-                        HStack(spacing: 12) {
-                            MacPDFLibraryThumbnail(fileURL: document.localFileURL, modifiedAt: document.modifiedAt)
-                                .frame(width: 36, height: 48)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(document.fileName).font(.system(size: 14, weight: .semibold)).lineLimit(2)
-                                Text("\(document.modifiedAt.formatted(date: .abbreviated, time: .shortened)) · \(ByteCountFormatter.string(fromByteCount: document.fileSize, countStyle: .file))")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if document.isFavorite { Image(systemName: "star.fill").foregroundStyle(.yellow) }
+                List {
+                    ForEach(visibleCharts) { chart in
+                        Button { openChart(chart) } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "tablecells").frame(width: 36, height: 48)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(chart.name).font(.system(size: 14, weight: .semibold)).lineLimit(2)
+                                    Text(chart.createdAt.formatted(date: .abbreviated, time: .shortened))
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                            }.contentShape(Rectangle())
                         }
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("chart.library.open." + chart.id)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("pdf.library.open.\(document.id)")
-                    .contextMenu {
-                        if document.isDeleted {
-                            Button("복원") { perform { try repository.restore(document) } }
-                            Button("영구 삭제", role: .destructive) { deletion = document }
-                        } else {
-                            Button("이름 변경") { if let name = prompt("PDF 이름 변경", initial: document.fileName) { perform { try repository.rename(document, name: name) } } }
-                            Button("복제") { perform { _ = try repository.duplicate(document) } }
-                            Menu("폴더로 이동") {
-                                Button("최상위") { perform { try repository.move(document, folderID: nil) } }
-                                ForEach(folders) { folder in Button(folder.name) { perform { try repository.move(document, folderID: folder.id) } } }
-                            }
-                            Button(document.isFavorite ? "즐겨찾기 해제" : "즐겨찾기") {
-                                perform { try repository.toggleFavorite(document) }
-                            }
-                            Button("휴지통으로 이동", role: .destructive) {
-                                perform { try repository.moveToTrash(document) }
-                            }
-                        }
+                    ForEach(visibleDocuments) { document in
+                        documentRow(document)
                     }
                 }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: MacNumbersChartFile.libraryChanged)) { _ in chartRevision += 1 }
+        .task(id: chartRevision) {
+            do {
+                let items = try await MacNumbersChartFile.libraryItems()
+                guard !Task.isCancelled else { return }
+                charts = items
+                chartLoadFailed = false
+            } catch {
+                if !Task.isCancelled { charts = []; chartLoadFailed = true }
             }
         }
         .fileImporter(
@@ -503,6 +501,64 @@ struct MacPDFLibraryView: View {
             Button("영구 삭제", role: .destructive) { if let document = deletion { perform { try repository.permanentlyDelete(document) } }; deletion = nil }
         }
         .onReceive(NotificationCenter.default.publisher(for: MacPDFLocalStorageRepository.didChangeNotification)) { _ in reload() }
+    }
+
+    private var visibleCharts: [MacNumbersChartFile.LibraryItem] {
+        guard section == .all, folderID == "all" || folderID == "root" else { return [] }
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return charts.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
+    }
+
+    private func openChart(_ chart: MacNumbersChartFile.LibraryItem) {
+        guard let source = chart.source else { return }
+        Task {
+            guard let cookie = await MacPDFGoogleDrive.cookieHeader(for: source) else {
+                errorMessage = "포털에 로그인한 뒤 다시 시도해 주세요."
+                return
+            }
+            onSelectChart(MacPDFRemoteRequest(url: source, cookieHeader: cookie))
+        }
+    }
+
+    private func documentRow(_ document: MacLocalPDFDocument) -> some View {
+        Button {
+            openDocument(document)
+        } label: {
+            HStack(spacing: 12) {
+                MacPDFLibraryThumbnail(fileURL: document.localFileURL, modifiedAt: document.modifiedAt)
+                    .frame(width: 36, height: 48)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(document.fileName).font(.system(size: 14, weight: .semibold)).lineLimit(2)
+                    Text("\(document.modifiedAt.formatted(date: .abbreviated, time: .shortened)) · \(ByteCountFormatter.string(fromByteCount: document.fileSize, countStyle: .file))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if document.isFavorite { Image(systemName: "star.fill").foregroundStyle(.yellow) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("pdf.library.open.\(document.id)")
+        .contextMenu {
+            if document.isDeleted {
+                Button("복원") { perform { try repository.restore(document) } }
+                Button("영구 삭제", role: .destructive) { deletion = document }
+            } else {
+                Button("이름 변경") { if let name = prompt("PDF 이름 변경", initial: document.fileName) { perform { try repository.rename(document, name: name) } } }
+                Button("복제") { perform { _ = try repository.duplicate(document) } }
+                Menu("폴더로 이동") {
+                    Button("최상위") { perform { try repository.move(document, folderID: nil) } }
+                    ForEach(folders) { folder in Button(folder.name) { perform { try repository.move(document, folderID: folder.id) } } }
+                }
+                Button(document.isFavorite ? "즐겨찾기 해제" : "즐겨찾기") {
+                    perform { try repository.toggleFavorite(document) }
+                }
+                Button("휴지통으로 이동", role: .destructive) {
+                    perform { try repository.moveToTrash(document) }
+                }
+            }
+        }
     }
 
     private var visibleDocuments: [MacLocalPDFDocument] {

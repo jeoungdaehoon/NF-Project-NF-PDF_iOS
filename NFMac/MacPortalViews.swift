@@ -448,7 +448,7 @@ private struct MacPortalWorkspace: View {
             }
         }
         .sheet(isPresented: $isPDFLibraryPresented, onDismiss: refreshPDFLibraryState) {
-            MacPDFLibraryView()
+            MacPDFLibraryView(onSelectChart: openLibraryChart)
                 .frame(minWidth: 820, minHeight: 620)
         }
         .overlay {
@@ -457,7 +457,7 @@ private struct MacPortalWorkspace: View {
                     let container = MacPDFSlidePanelLayout.containerFrame(paneBounds: isSplit ? paneFrames[.secondary] : nil, availableSize: geometry.size)
                     let frame = MacPDFSlidePanelLayout.frame(preferredWidth: nil, availableSize: container.size)
                         .offsetBy(dx: container.minX, dy: container.minY)
-                    MacPDFLibraryView(onRequestClose: dismissSearchPDFLibrary, onSelectDocument: openSearchPDF)
+                    MacPDFLibraryView(onRequestClose: dismissSearchPDFLibrary, onSelectDocument: openSearchPDF, onSelectChart: openLibraryChart)
                         .frame(width: frame.width, height: frame.height)
                         .background(Color(nsColor: .windowBackgroundColor))
                         .clipped()
@@ -469,7 +469,7 @@ private struct MacPortalWorkspace: View {
         .overlay {
             if let pane = globalSearchPane {
                 MacPortalGlobalSearch(webView: (pane == .secondary ? secondary : primary).webView,
-                    repository: MacPDFLocalStorageRepository(), includesLibrary: preferences.pdfLocalStorageEnabled,
+                    repository: MacPDFLocalStorageRepository(), includesLibrary: true,
                     query: $globalSearchQuery,
                     onOpen: { try await openGlobalSearchResult($0, source: pane) },
                     onClose: { globalSearchPane = nil })
@@ -534,6 +534,14 @@ private struct MacPortalWorkspace: View {
 
     private func dismissSearchPDFLibrary() {
         withAnimation(MacPDFSlidePanelLayout.animation) { showsSearchPDFLibrary = false }
+    }
+
+    private func openLibraryChart(_ request: MacPDFRemoteRequest) {
+        isPDFLibraryPresented = false
+        dismissSearchPDFLibrary()
+        remotePDFPane = isSplit ? .secondary : .primary
+        activePane = remotePDFPane
+        withAnimation(MacPDFSlidePanelLayout.animation) { remotePDFRequest = request }
     }
 
     private func openSearchPDF(_ document: MacLocalPDFDocument) {

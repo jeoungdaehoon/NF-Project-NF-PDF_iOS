@@ -11,7 +11,7 @@ struct LibraryFixture: View {
     let editorDirectory: URL
     var body: some View {
         Color.clear.sheet(isPresented: $state.isPresented) {
-            MacPDFLibraryView(repository: repository, editorDirectory: editorDirectory)
+            MacPDFLibraryView(repository: repository, editorDirectory: editorDirectory, onSelectChart: { _ in preconditionFailure("Unexpected chart selection") })
                 .frame(minWidth: 820, minHeight: 620)
         }
     }

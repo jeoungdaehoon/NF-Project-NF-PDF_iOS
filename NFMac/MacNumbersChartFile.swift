@@ -10,6 +10,37 @@ enum MacNumbersChartFile {
         }
     }
 
+    static let libraryChanged = Notification.Name("nf.numbersChart.libraryChanged")
+
+    struct LibraryItem: Decodable, Identifiable {
+        let sourceId: String
+        let name: String
+        let createdAt: Date
+        var id: String { sourceId }
+
+        var source: URL? {
+            guard let url = URL(string: MacPortalConfig.origin + "/api/artifacts/files/" + sourceId),
+                  MacNumbersChartFile.sourceID(url) == sourceId else { return nil }
+            return url
+        }
+    }
+
+    static func libraryItems() async throws -> [LibraryItem] {
+        let url = URL(string: MacPortalConfig.origin + "/api/artifacts/charts")!
+        guard let cookie = await MacPDFGoogleDrive.cookieHeader(for: url) else { return [] }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        let session = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw failure("차트 목록을 불러오지 못했습니다.") }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        return try decoder.decode([LibraryItem].self, from: data).filter { $0.source != nil }
+    }
+
     private struct Result: Decodable {
         let path: String?
         let name: String?
@@ -71,6 +102,7 @@ enum MacNumbersChartFile {
               let path = result?.path, let url = editorURL(path: path, source: source), let name = result?.name else {
             throw failure(result?.error ?? "Drive에 NF 차트 파일을 만들지 못했습니다.")
         }
+        NotificationCenter.default.post(name: libraryChanged, object: nil)
         return (url, name)
     }
 
