@@ -446,8 +446,8 @@ struct PortalPDFPreviewView: View {
                 }
                 pdfEditorView(document: document)
             }
-        case .markdown(let content):
-            PortalMarkdownAttachmentView(markdown: content, title: activeItem.title, source: activeItem.url, onClose: closePDFPreview)
+        case .textDocument(let document):
+            PortalMarkdownAttachmentView(document: document, title: activeItem.title, source: activeItem.url, onClose: closePDFPreview)
         case .numbers(let chart):
             PortalNumbersAttachmentView(item: activeItem, chart: chart, onClose: closePDFPreview)
         case .failed(let message):
@@ -596,7 +596,7 @@ struct PortalPDFPreviewView: View {
     }
 
     var isMarkdownPreview: Bool {
-        if case .markdown = state { return true }
+        if case .textDocument = state { return true }
         return false
     }
 
@@ -2408,7 +2408,13 @@ struct PortalPDFPreviewView: View {
         if PortalMarkdownAttachment.isMarkdownFileName(item.title)
             || PortalMarkdownAttachment.isMarkdownFileName(item.url.lastPathComponent)
             || metadata.map(PortalMarkdownAttachment.isMarkdown) == true {
-            await downloadAndOpenMarkdown()
+            await downloadAndOpenTextDocument(isHTML: false)
+            return
+        }
+        if PortalTextAttachment.isHTMLFileName(item.title)
+            || PortalTextAttachment.isHTMLFileName(item.url.lastPathComponent)
+            || metadata.map({ PortalTextAttachment.isHTML($0, for: item.url) }) == true {
+            await downloadAndOpenTextDocument(isHTML: true)
             return
         }
         initialOpenPrompt = isPDFLocalStorageEnabled ? .localStorageEnabled : .localStorageDisabled
@@ -2416,7 +2422,9 @@ struct PortalPDFPreviewView: View {
 
     private func attachmentMetadata(_ item: PortalAttachmentPreviewItem) async -> HTTPURLResponse? {
         if PortalMarkdownAttachment.isMarkdownFileName(item.title)
-            || PortalMarkdownAttachment.isMarkdownFileName(item.url.lastPathComponent) { return nil }
+            || PortalMarkdownAttachment.isMarkdownFileName(item.url.lastPathComponent)
+            || PortalTextAttachment.isHTMLFileName(item.title)
+            || PortalTextAttachment.isHTMLFileName(item.url.lastPathComponent) { return nil }
         var request = URLRequest(url: item.url)
         request.httpMethod = "HEAD"
         if PortalNumbersAttachment.sourceID(item.url) != nil {
@@ -2432,7 +2440,7 @@ struct PortalPDFPreviewView: View {
     }
 
     @MainActor
-    private func downloadAndOpenMarkdown() async {
+    private func downloadAndOpenTextDocument(isHTML: Bool) async {
         let token = documentOpeningToken
         let openingItem = item
         do {
@@ -2444,18 +2452,33 @@ struct PortalPDFPreviewView: View {
             guard !Task.isCancelled, documentOpeningToken == token, item.id == openingItem.id else { return }
             guard let response = response as? HTTPURLResponse,
                   (200..<300).contains(response.statusCode),
-                  let text = PortalMarkdownAttachment.decode(data) else {
+                  openTextDocument(data, response: response, source: openingItem.url, isHTML: isHTML) else {
                 throw PortalPDFPreviewError.unsupportedFile
             }
-            if let name = response.suggestedFilename, PortalMarkdownAttachment.isMarkdownFileName(name) {
-                activeItem.title = name
-                documentHistoryRecords = PortalPDFDocumentHistoryStore.rename(id: item.historyIdentifier, title: name)
-            }
-            state = .markdown(text)
         } catch {
             guard documentOpeningToken == token, item.id == openingItem.id else { return }
-            state = .failed("Markdown 문서를 불러오지 못했습니다.")
+            state = .failed(isHTML ? "HTML 문서를 불러오지 못했습니다." : "Markdown 문서를 불러오지 못했습니다.")
         }
+    }
+
+    @MainActor
+    private func openTextDocument(_ data: Data, response: HTTPURLResponse, source: URL, isHTML: Bool) -> Bool {
+        let document: PortalTextAttachment
+        if isHTML {
+            guard PortalTextAttachment.isHTML(response, for: source) else { return false }
+            document = .html(data, response: response)
+        } else {
+            guard let text = PortalMarkdownAttachment.decode(data) else { return false }
+            document = .markdown(text)
+        }
+        if let name = response.suggestedFilename,
+           isHTML ? PortalTextAttachment.isHTMLFileName(name) : PortalMarkdownAttachment.isMarkdownFileName(name) {
+            activeItem.title = name
+            documentHistoryRecords = PortalPDFDocumentHistoryStore.rename(id: item.historyIdentifier, title: name)
+        }
+        state = .textDocument(document)
+        localDownloadProgress = nil
+        return true
     }
 
     /** PDF를 다운로드하고 선택한 방식에 따라 저장한 뒤 PDFView를 표시합니다. */
@@ -2486,13 +2509,10 @@ struct PortalPDFPreviewView: View {
                 throw PortalPDFPreviewError.downloadFailed
             }
             if PortalMarkdownAttachment.isMarkdown(httpResponse),
-               let text = PortalMarkdownAttachment.decode(data) {
-                if let name = httpResponse.suggestedFilename, PortalMarkdownAttachment.isMarkdownFileName(name) {
-                    activeItem.title = name
-                    documentHistoryRecords = PortalPDFDocumentHistoryStore.rename(id: item.historyIdentifier, title: name)
-                }
-                state = .markdown(text)
-                localDownloadProgress = nil
+               openTextDocument(data, response: httpResponse, source: request.url ?? openingItem.url, isHTML: false) {
+                return
+            }
+            if openTextDocument(data, response: httpResponse, source: request.url ?? openingItem.url, isHTML: true) {
                 return
             }
             guard data.startsWithPDFSignature || httpResponse.isPDFContentType else {

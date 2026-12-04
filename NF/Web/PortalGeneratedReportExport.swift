@@ -25,14 +25,18 @@ final class PortalGeneratedReportExporter: NSObject, UIDocumentPickerDelegate {
     private var directory: URL?
 
     func export(_ input: [String: Any], share: Bool, webView: WKWebView, markdownAttachment: Bool = false) async throws -> Bool {
-        guard completion == nil else { throw NSError(domain: "NFReport", code: 2, userInfo: [NSLocalizedDescriptionKey: "현재 파일 저장·공유를 먼저 완료해 주세요."]) }
         let file = try PortalGeneratedReportFile(input, markdownAttachment: markdownAttachment)
+        return try await export(name: file.name, data: file.data, share: share, webView: webView)
+    }
+
+    func export(name: String, data: Data, share: Bool, webView: WKWebView) async throws -> Bool {
+        guard completion == nil else { throw NSError(domain: "NFReport", code: 2, userInfo: [NSLocalizedDescriptionKey: "현재 파일 저장·공유를 먼저 완료해 주세요."]) }
         guard var presenter = webView.window?.rootViewController else { throw NSError(domain: "NFReport", code: 3, userInfo: [NSLocalizedDescriptionKey: "파일 저장 화면을 열 수 없습니다."]) }
         while let next = presenter.presentedViewController { presenter = next }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("nf-report-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let url = directory.appendingPathComponent(file.name)
-        do { try file.data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+        let url = directory.appendingPathComponent(name)
+        do { try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
         catch { try? FileManager.default.removeItem(at: directory); throw error }
         self.directory = directory
         return await withCheckedContinuation { continuation in
