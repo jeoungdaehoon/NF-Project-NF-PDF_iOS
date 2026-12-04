@@ -696,6 +696,8 @@ struct MacRemotePDFPreviewView: View {
     @State private var storedPDF: MacLocalPDFDocument?
     @State private var image: NSImage?
     @State private var markdown: String?
+    @State private var isHTML = false
+    @State private var htmlEncodingName: String?
     @State private var markdownEditorURL: URL?
     @State private var confirmsMarkdownClose = false
     @StateObject private var markdownSession = PortalChartWebSession()
@@ -728,6 +730,10 @@ struct MacRemotePDFPreviewView: View {
     private enum MoreMenuAction { case sharePDF, openOriginal, saveOriginal, fullscreen }
     private var isDetailPDF: Bool {
         DetailPDFWorkspace.matches(request.url, origin: URL(string: MacPortalConfig.origin)!)
+    }
+
+    private var showsDocumentPreview: Bool {
+        (markdown != nil || isHTML) && markdownEditorURL == nil
     }
 
     private var attachmentPreviewDescription: String? {
@@ -813,7 +819,7 @@ struct MacRemotePDFPreviewView: View {
                             }
                             .accessibilityIdentifier("attachment.viewer.fullscreen")
                         }
-                        if markdown != nil, markdownEditorURL == nil,
+                        if showsDocumentPreview,
                            let editor = PortalMarkdownEditorURL.forArtifact(request.url, origin: MacPortalConfig.origin) {
                             MacAttachmentMenuRow(title: "블록 편집", systemImage: "pencil", isEnabled: true) {
                                 isMoreMenuPresented = false
@@ -833,7 +839,7 @@ struct MacRemotePDFPreviewView: View {
                                 }
                             }
                         }
-                        if markdown != nil, markdownEditorURL == nil {
+                        if showsDocumentPreview {
                             MacAttachmentMenuRow(
                                 title: markdownPreviewController.isSharing ? "PDF 생성 중…" : "PDF 외부 공유하기",
                                 systemImage: "square.and.arrow.up",
@@ -882,7 +888,7 @@ struct MacRemotePDFPreviewView: View {
             .padding(.horizontal, 16)
             .frame(height: 48)
             Divider()
-            if markdown != nil, markdownEditorURL == nil {
+            if showsDocumentPreview {
                 HStack(spacing: 12) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
@@ -976,6 +982,9 @@ struct MacRemotePDFPreviewView: View {
                         .id(markdownEditorURL)
                 } else if let markdown {
                     MacMarkdownPreviewView(markdown: markdown, controller: markdownPreviewController)
+                } else if isHTML, let attachmentData {
+                    MacHTMLPreviewView(data: attachmentData, encodingName: htmlEncodingName, controller: markdownPreviewController)
+                        .id(request.id)
                 } else if let chartURL {
                     ZStack(alignment: .top) {
                         MacNumbersChartWebView(url: chartURL, session: chartSession)
@@ -1161,6 +1170,10 @@ struct MacRemotePDFPreviewView: View {
         chartFileAction?.cancel()
         chartOriginal = nil
         markdownEditorURL = nil
+        isHTML = false
+        htmlEncodingName = nil
+        markdownPreviewController.isReady = false
+        markdownSearchQuery = ""
         chartFileError = nil
         isConvertedPowerPoint = false
         pdfDocument = nil; storedPDF = nil; image = nil; markdown = nil; quickLookFile = nil; csvDocument = nil; isParsingCSV = false
@@ -1239,6 +1252,12 @@ struct MacRemotePDFPreviewView: View {
                     storedPDF = try repository.saveRemote(data: data, fileName: title, sourceURL: request.url)
                     didStoreLocally = true
                 }
+            } else if !isMarkdown, MacHTMLPreviewView.matches(fileName: title, sourceURL: request.url, mimeType: mimeType) {
+                if previewURL.path.hasPrefix("/api/artifacts/files/"), response.url?.path != previewURL.path {
+                    throw URLError(.userAuthenticationRequired)
+                }
+                htmlEncodingName = response.textEncodingName
+                isHTML = true
             } else if mimeType.hasPrefix("image/") || NSImage(data: data) != nil {
                 image = NSImage(data: data)
             } else if isMarkdown {

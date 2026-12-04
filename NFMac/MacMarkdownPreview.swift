@@ -174,3 +174,59 @@ struct MacMarkdownPreviewView: NSViewRepresentable {
         }
     }
 }
+
+struct MacHTMLPreviewView: NSViewRepresentable {
+    let data: Data
+    let encodingName: String?
+    let controller: MacMarkdownPreviewController
+
+    static func matches(fileName: String, sourceURL: URL, mimeType: String) -> Bool {
+        let extensions = ["html", "htm", "xhtml"]
+        return extensions.contains((fileName as NSString).pathExtension.lowercased())
+            || extensions.contains(sourceURL.pathExtension.lowercased())
+            || ["text/html", "application/xhtml+xml"].contains(mimeType)
+    }
+
+    private var documentEncoding: String {
+        if data.starts(with: [0xFF, 0xFE]) { return "UTF-16LE" }
+        if data.starts(with: [0xFE, 0xFF]) { return "UTF-16BE" }
+        if data.starts(with: [0xEF, 0xBB, 0xBF]) { return "UTF-8" }
+        if let encodingName { return encodingName }
+        let head = String(decoding: data.prefix(1024), as: UTF8.self)
+        if let meta = head.range(of: #"(?i)<meta\s[^>]*\bcharset\s*=\s*["']?[a-z\d._-]+"#, options: .regularExpression),
+           let charset = head[meta].split(separator: "=").last {
+            return charset.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'")))
+        }
+        return "UTF-8"
+    }
+
+    func makeCoordinator() -> MacMarkdownPreviewView.Coordinator {
+        MacMarkdownPreviewView.Coordinator(controller: controller)
+    }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.navigationDelegate = context.coordinator
+        webView.isInspectable = false
+        controller.webView = webView
+
+        // The attachment uses a blank base URL and can only render embedded resources.
+        let rules = #"[{"trigger":{"url-filter":"^[a-z][a-z0-9+.-]*://"},"action":{"type":"block"}}]"#
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "NFHTMLAttachment", encodedContentRuleList: rules) { [weak webView] list, _ in
+            guard let webView else { return }
+            guard let list else {
+                webView.loadHTMLString("<p>HTML 미리보기를 준비하지 못했습니다.</p>", baseURL: nil)
+                return
+            }
+            webView.configuration.userContentController.add(list)
+            webView.load(data, mimeType: "text/html", characterEncodingName: documentEncoding, baseURL: URL(string: "about:blank")!)
+        }
+        return webView
+    }
+
+    func updateNSView(_ webView: WKWebView, context: Context) {}
+}
