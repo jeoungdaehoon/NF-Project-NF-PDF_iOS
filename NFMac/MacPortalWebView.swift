@@ -15,7 +15,7 @@ private final class MacPortalCommandWebView: WKWebView {
         return true
     }
 
-    private var ownsFindShortcut: Bool {
+    private var ownsWebShortcut: Bool {
         guard let window else { return false }
         if let responder = window.firstResponder as? NSView {
             return responder.isDescendant(of: self)
@@ -23,15 +23,52 @@ private final class MacPortalCommandWebView: WKWebView {
         return isActivePane && (window.firstResponder == nil || window.firstResponder === window)
     }
 
+    private func forwardChartShortcut(_ event: NSEvent, modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard modifiers.contains([.command, .control]), ownsWebShortcut else { return false }
+        let option = modifiers.contains(.option)
+        let shift = modifiers.contains(.shift)
+        let key: String
+        let code: String
+        switch (option, shift, event.keyCode) {
+        case (false, false, 14): (key, code) = ("e", "KeyE")
+        case (false, true, 47): (key, code) = (">", "Period")
+        case (false, false, 126): (key, code) = ("ArrowUp", "ArrowUp")
+        case (false, false, 125): (key, code) = ("ArrowDown", "ArrowDown")
+        case (false, false, 123): (key, code) = ("ArrowLeft", "ArrowLeft")
+        case (false, false, 124): (key, code) = ("ArrowRight", "ArrowRight")
+        case (false, false, 31): (key, code) = ("o", "KeyO")
+        case (true, true, 24): (key, code) = ("+", "Equal")
+        case (true, _, 69): (key, code) = ("+", "NumpadAdd")
+        case (true, false, 2): (key, code) = ("d", "KeyD")
+        case (true, false, 17): (key, code) = ("t", "KeyT")
+        case (true, true, 50): (key, code) = ("~", "Backquote")
+        case (true, false, 42): (key, code) = ("₩", "Backslash")
+        case (true, false, 93): (key, code) = ("₩", "IntlYen")
+        case (true, true, 43): (key, code) = ("<", "Comma")
+        case (true, false, 8): (key, code) = ("c", "KeyC")
+        case (true, false, 3): (key, code) = ("f", "KeyF")
+        default: return false
+        }
+        evaluateJavaScript("""
+        (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', {
+            key: '\(key)', code: '\(code)', metaKey: true, ctrlKey: true,
+            altKey: \(option), shiftKey: \(shift), repeat: \(event.isARepeat),
+            bubbles: true, cancelable: true
+        }))
+        """, completionHandler: nil)
+        return true
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if forwardChartShortcut(event, modifiers: modifiers) { return true }
         let key = event.charactersIgnoringModifiers?.lowercased()
         let command = modifiers.contains(.command) && !modifiers.contains(.control) && !modifiers.contains(.option)
         let control = modifiers.contains(.control) && !modifiers.contains(.command) && !modifiers.contains(.option) && !modifiers.contains(.shift)
 
         let findKey = key == "f" || (key?.unicodeScalars.contains { !$0.isASCII } == true && event.keyCode == 3)
         if findKey, command || control {
-            guard ownsFindShortcut else { return false }
+            guard ownsWebShortcut else { return false }
             guard !event.isARepeat else { return true }
             if modifiers.contains(.shift) {
                 onFindCommand?()
@@ -43,14 +80,14 @@ private final class MacPortalCommandWebView: WKWebView {
                     key: 'f', code: 'KeyF', metaKey: \(command), ctrlKey: \(control), bubbles: true, cancelable: true
                 }))
                 """) { [weak self] result, _ in
-                    guard let self, result as? Bool != true, self.ownsFindShortcut else { return }
+                    guard let self, result as? Bool != true, self.ownsWebShortcut else { return }
                     self.onFindCommand?()
                 }
             }
             return true
         }
         if command, key == "g" {
-            guard ownsFindShortcut else { return false }
+            guard ownsWebShortcut else { return false }
             onFindNextCommand?(modifiers.contains(.shift))
             return true
         }
