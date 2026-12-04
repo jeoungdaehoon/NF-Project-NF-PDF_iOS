@@ -30,6 +30,7 @@ struct PortalRouteView: View {
     @State private var routeMessage: String?
     /// 현재 앱 내부 PDF 미리보기로 표시할 첨부 파일 정보입니다.
     @State private var attachmentPreviewItem: PortalAttachmentPreviewItem?
+    @State private var isAttachmentClosing = false
     @State private var attachmentPanelFraction: CGFloat?
     @State private var attachmentPanelDragStartWidth: CGFloat?
     @AppStorage("nf.pdf.editor.fullscreen.mode.enabled") private var isAttachmentFullscreen = false
@@ -136,13 +137,10 @@ struct PortalRouteView: View {
                             viewModel.onPDFLocalStorageChanged(true)
                         },
                         onClose: {
-                            withAnimation(.easeInOut(duration: 0.25)) {
-                                attachmentPreviewItem = nil
-                            }
+                            if attachmentPreviewItem?.id == item.id { isAttachmentClosing = true }
                         },
                         usesCompactTitleBar: true
                     )
-                    .id(item.id)
                     .frame(width: panelWidth)
                     .frame(maxHeight: .infinity)
                     .background(portalTheme.backgroundColor)
@@ -155,8 +153,11 @@ struct PortalRouteView: View {
                         }
                     }
                     .shadow(color: .black.opacity(0.2), radius: 16, x: -6)
+                    .modifier(PortalAttachmentVolumeSlide(width: panelWidth, isClosing: isAttachmentClosing) {
+                        if attachmentPreviewItem?.id == item.id { attachmentPreviewItem = nil }
+                    })
+                    .id(item.id)
                     .frame(maxWidth: .infinity, alignment: .trailing)
-                    .transition(.move(edge: .trailing))
                 }
             }
         }
@@ -277,10 +278,9 @@ struct PortalRouteView: View {
      */
     private func presentAttachmentPreview(_ item: PortalAttachmentPreviewItem) {
         // 웹 페이지/스크롤 위치는 유지하고 네이티브 PDFView만 오른쪽에 표시합니다.
-        withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.52)) {
-            isAttachmentFullscreen = false
-            attachmentPreviewItem = item
-        }
+        isAttachmentClosing = false
+        isAttachmentFullscreen = false
+        attachmentPreviewItem = item
     }
 
     private func attachmentPanelResizeHandle(availableWidth: CGFloat, panelWidth: CGFloat) -> some View {
@@ -357,6 +357,7 @@ struct PortalRouteView: View {
         if first == nil, let importError { routeMessage = importError }
         if let first {
             isPDFDocumentsPresented = false
+            isAttachmentClosing = false
             isAttachmentFullscreen = true
             attachmentPreviewItem = PortalAttachmentPreviewItem(localDocument: first)
         }

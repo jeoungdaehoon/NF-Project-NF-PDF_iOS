@@ -94,6 +94,7 @@ struct PortalMarkdownAttachmentView: View {
     @State private var shareError: String?
     @State private var isSharing = false
     @State private var searchQuery = ""
+    @State private var interactiveHTML = false
     @AppStorage("nf.pdf.editor.fullscreen.mode.enabled") private var isAttachmentFullscreen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -120,6 +121,9 @@ struct PortalMarkdownAttachmentView: View {
                 if editorURL == nil {
                     Menu {
                         if document.isHTML {
+                            Toggle(isOn: $interactiveHTML) {
+                                Label("HTML 문서 동작", systemImage: "cursorarrow.click")
+                            }
                             Button {
                                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
                                     isAttachmentFullscreen.toggle()
@@ -142,13 +146,6 @@ struct PortalMarkdownAttachmentView: View {
                             Label("PDF 외부 공유하기", systemImage: "square.and.arrow.up")
                         }
                         .disabled(!controller.isReady || isSharing)
-                        if document.isHTML,
-                           let url = PortalMarkdownEditorURL.forArtifact(source, origin: PortalConfig.portalOrigin, mode: .externalHTML) {
-                            Link(destination: url) {
-                                Label("외부 웹 페이지 보기", systemImage: "safari")
-                            }
-                            .accessibilityIdentifier("attachment.viewer.html.openBrowser")
-                        }
                         if case .html(let data, _) = document {
                             Button { exportOriginal(data, share: true) } label: {
                                 Label("다른 앱에서 열기", systemImage: "arrow.up.right.square")
@@ -175,8 +172,8 @@ struct PortalMarkdownAttachmentView: View {
                     .id(editorURL)
             } else {
                 searchBar
-                PortalMarkdownWebView(document: document, controller: controller)
-                    .id(document.isHTML)
+                PortalMarkdownWebView(document: document, interactiveHTML: interactiveHTML, controller: controller)
+                    .id(document.isHTML ? (interactiveHTML ? "interactive" : "html") : "markdown")
             }
         }
         .background(Color(red: 0.11, green: 0.15, blue: 0.19))
@@ -298,13 +295,21 @@ struct PortalMarkdownAttachmentView: View {
 
 private struct PortalMarkdownWebView: UIViewRepresentable {
     let document: PortalTextAttachment
+    let interactiveHTML: Bool
     @ObservedObject var controller: PortalMarkdownPreviewController
 
-    func makeCoordinator() -> Coordinator { Coordinator(controller: controller) }
+    private var interactiveDocument: String? {
+        guard interactiveHTML, case .html(let data, let encoding) = document else { return nil }
+        return PortalInteractiveHTML.isolatedDocument(data: data, encoding: encoding)
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(controller: controller, isInteractiveHTML: interactiveHTML && document.isHTML)
+    }
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
-        configuration.defaultWebpagePreferences.allowsContentJavaScript = !document.isHTML
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = !document.isHTML || interactiveDocument != nil
         if document.isHTML { configuration.websiteDataStore = .nonPersistent() }
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         let webView = WKWebView(frame: .zero, configuration: configuration)
@@ -333,7 +338,11 @@ private struct PortalMarkdownWebView: UIViewRepresentable {
                 }
                 webView.configuration.userContentController.removeAllContentRuleLists()
                 webView.configuration.userContentController.add(list)
-                webView.load(data, mimeType: "text/html", characterEncodingName: encoding, baseURL: URL(string: "about:blank")!)
+                if let interactiveDocument {
+                    webView.loadHTMLString(interactiveDocument, baseURL: nil)
+                } else {
+                    webView.load(data, mimeType: "text/html", characterEncodingName: encoding, baseURL: URL(string: "about:blank")!)
+                }
             }
         case .markdown(let markdown):
             loadMarkdown(markdown, in: webView)
@@ -357,8 +366,12 @@ private struct PortalMarkdownWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate {
         let controller: PortalMarkdownPreviewController
         var loadedDocument: PortalTextAttachment?
+        private let isInteractiveHTML: Bool
 
-        init(controller: PortalMarkdownPreviewController) { self.controller = controller }
+        init(controller: PortalMarkdownPreviewController, isInteractiveHTML: Bool) {
+            self.controller = controller
+            self.isInteractiveHTML = isInteractiveHTML
+        }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             if controller.webView === webView { controller.isReady = true }
@@ -377,7 +390,7 @@ private struct PortalMarkdownWebView: UIViewRepresentable {
                 decisionHandler(.allow)
                 return
             }
-            if navigationAction.navigationType == .linkActivated, navigationAction.sourceFrame.isMainFrame,
+            if !isInteractiveHTML, navigationAction.navigationType == .linkActivated, navigationAction.sourceFrame.isMainFrame,
                ["https", "http", "mailto"].contains(url.scheme?.lowercased() ?? "") {
                 UIApplication.shared.open(url)
             }

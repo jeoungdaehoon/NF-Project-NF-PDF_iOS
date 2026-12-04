@@ -697,6 +697,7 @@ struct MacRemotePDFPreviewView: View {
     @State private var image: NSImage?
     @State private var markdown: String?
     @State private var isHTML = false
+    @State private var interactiveHTML = false
     @State private var htmlEncodingName: String?
     @State private var markdownEditorURL: URL?
     @State private var confirmsMarkdownClose = false
@@ -727,10 +728,7 @@ struct MacRemotePDFPreviewView: View {
     @State private var saveDetailEdits: (() async -> Bool)?
     @State private var isReturningToDetail = false
 
-    private enum MoreMenuAction {
-        case sharePDF, openOriginal, saveOriginal, fullscreen
-        case openHTMLInBrowser(URL)
-    }
+    private enum MoreMenuAction { case sharePDF, openOriginal, saveOriginal, fullscreen }
     private var isDetailPDF: Bool {
         DetailPDFWorkspace.matches(request.url, origin: URL(string: MacPortalConfig.origin)!)
     }
@@ -842,6 +840,13 @@ struct MacRemotePDFPreviewView: View {
                                 }
                             }
                         }
+                        if showsDocumentPreview && isHTML {
+                            MacAttachmentMenuRow(title: interactiveHTML ? "HTML 문서 동작 끄기" : "HTML 문서 동작 켜기", systemImage: "cursorarrow.click", isEnabled: true) {
+                                isMoreMenuPresented = false
+                                markdownPreviewController.isReady = false
+                                interactiveHTML.toggle()
+                            }
+                        }
                         if showsDocumentPreview {
                             MacAttachmentMenuRow(
                                 title: markdownPreviewController.isSharing ? "PDF 생성 중…" : "PDF 외부 공유하기",
@@ -872,14 +877,6 @@ struct MacRemotePDFPreviewView: View {
                                     chartOriginal = nil
                                 }
                             }
-                        }
-                        if isHTML,
-                           let url = PortalMarkdownEditorURL.forArtifact(request.url, origin: MacPortalConfig.origin, mode: .externalHTML) {
-                            MacAttachmentMenuRow(title: "외부 웹 페이지 보기", systemImage: "safari", isEnabled: true) {
-                                pendingMoreMenuAction = .openHTMLInBrowser(url)
-                                isMoreMenuPresented = false
-                            }
-                            .accessibilityIdentifier("attachment.viewer.html.openBrowser")
                         }
                         MacAttachmentMenuRow(title: "기본 앱에서 열기", systemImage: "arrow.up.right.square", isEnabled: attachmentData != nil) {
                             pendingMoreMenuAction = .openOriginal
@@ -994,7 +991,8 @@ struct MacRemotePDFPreviewView: View {
                 } else if let markdown {
                     MacMarkdownPreviewView(markdown: markdown, controller: markdownPreviewController)
                 } else if isHTML, let attachmentData {
-                    MacHTMLPreviewView(data: attachmentData, encodingName: htmlEncodingName, controller: markdownPreviewController)
+                    MacHTMLPreviewView(data: attachmentData, encodingName: htmlEncodingName, interactiveHTML: interactiveHTML, controller: markdownPreviewController)
+                        .id(interactiveHTML)
                         .id(request.id)
                 } else if let chartURL {
                     ZStack(alignment: .top) {
@@ -1174,10 +1172,6 @@ struct MacRemotePDFPreviewView: View {
         case .openOriginal: openInDefaultApplication()
         case .saveOriginal: saveAttachment()
         case .fullscreen: onToggleFullscreen?()
-        case let .openHTMLInBrowser(url):
-            if !NSWorkspace.shared.open(url) {
-                Self.showFileError("외부 웹 페이지를 열지 못했습니다.", error: CocoaError(.fileNoSuchFile))
-            }
         }
     }
 
@@ -1186,6 +1180,7 @@ struct MacRemotePDFPreviewView: View {
         chartOriginal = nil
         markdownEditorURL = nil
         isHTML = false
+        interactiveHTML = false
         htmlEncodingName = nil
         markdownPreviewController.isReady = false
         markdownSearchQuery = ""

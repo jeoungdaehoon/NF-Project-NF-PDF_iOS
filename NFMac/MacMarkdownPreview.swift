@@ -146,8 +146,12 @@ struct MacMarkdownPreviewView: NSViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate {
         let controller: MacMarkdownPreviewController
         var loadedMarkdown: String?
+        private let isInteractiveHTML: Bool
 
-        init(controller: MacMarkdownPreviewController) { self.controller = controller }
+        init(controller: MacMarkdownPreviewController, isInteractiveHTML: Bool = false) {
+            self.controller = controller
+            self.isInteractiveHTML = isInteractiveHTML
+        }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             controller.isReady = true
@@ -166,7 +170,7 @@ struct MacMarkdownPreviewView: NSViewRepresentable {
                 decisionHandler(.allow)
                 return
             }
-            if navigationAction.navigationType == .linkActivated,
+            if !isInteractiveHTML, navigationAction.navigationType == .linkActivated,
                ["https", "http", "mailto"].contains(url.scheme?.lowercased() ?? "") {
                 NSWorkspace.shared.open(url)
             }
@@ -178,6 +182,7 @@ struct MacMarkdownPreviewView: NSViewRepresentable {
 struct MacHTMLPreviewView: NSViewRepresentable {
     let data: Data
     let encodingName: String?
+    let interactiveHTML: Bool
     let controller: MacMarkdownPreviewController
 
     static func matches(fileName: String, sourceURL: URL, mimeType: String) -> Bool {
@@ -201,13 +206,15 @@ struct MacHTMLPreviewView: NSViewRepresentable {
     }
 
     func makeCoordinator() -> MacMarkdownPreviewView.Coordinator {
-        MacMarkdownPreviewView.Coordinator(controller: controller)
+        MacMarkdownPreviewView.Coordinator(controller: controller, isInteractiveHTML: interactiveHTML)
     }
 
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
-        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        let interactiveDocument = interactiveHTML
+            ? PortalInteractiveHTML.isolatedDocument(data: data, encoding: documentEncoding) : nil
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = interactiveDocument != nil
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
@@ -223,7 +230,11 @@ struct MacHTMLPreviewView: NSViewRepresentable {
                 return
             }
             webView.configuration.userContentController.add(list)
-            webView.load(data, mimeType: "text/html", characterEncodingName: documentEncoding, baseURL: URL(string: "about:blank")!)
+            if let interactiveDocument {
+                webView.loadHTMLString(interactiveDocument, baseURL: nil)
+            } else {
+                webView.load(data, mimeType: "text/html", characterEncodingName: documentEncoding, baseURL: URL(string: "about:blank")!)
+            }
         }
         return webView
     }

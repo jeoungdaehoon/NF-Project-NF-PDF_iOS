@@ -322,6 +322,7 @@ private struct MacPortalWorkspace: View {
     @State private var globalSearchQuery = ""
     @State private var showsSearchPDFLibrary = false
     @State private var remotePDFRequest: MacPDFRemoteRequest?
+    @State private var isRemotePDFClosing = false
     @State private var remotePDFPane: MacPortalPaneSelection = .primary
     @State private var paneFrames: [MacPortalPaneSelection: CGRect] = [:]
     @State private var primaryPaneWidth: CGFloat = 0
@@ -466,12 +467,16 @@ private struct MacPortalWorkspace: View {
                 MacResizableRemotePDFPanel(
                     request: request,
                     storesLocally: preferences.pdfLocalStorageEnabled,
+                    isClosing: isRemotePDFClosing,
                     onClose: closeRemotePDFPreview,
+                    onClosed: {
+                        guard remotePDFRequest?.id == request.id else { return }
+                        remotePDFRequest = nil
+                        refreshPDFLibraryState()
+                    },
                     paneBounds: isSplit ? paneFrames[remotePDFPane] : nil,
                     containerBounds: isSplit ? (paneFrames[remotePDFPane] ?? .zero) : nil
                 )
-                // A left-pinned viewer must not animate across the other pane.
-                .transition(isSplit ? .opacity : .move(edge: .trailing))
             }
         }
         .sheet(isPresented: $isPDFLibraryPresented, onDismiss: refreshPDFLibraryState) {
@@ -640,7 +645,7 @@ private struct MacPortalWorkspace: View {
         dismissSearchPDFLibrary()
         remotePDFPane = isSplit ? .secondary : .primary
         activePane = remotePDFPane
-        withAnimation(MacPDFSlidePanelLayout.animation) { remotePDFRequest = request }
+        presentRemotePDFPreview(request)
     }
 
     private func openSearchPDF(_ document: MacLocalPDFDocument) {
@@ -648,7 +653,7 @@ private struct MacPortalWorkspace: View {
         remotePDFPane = isSplit ? .secondary : .primary
         activePane = remotePDFPane
         let request = MacPDFRemoteRequest(url: document.localFileURL, cookieHeader: nil, localDocument: document)
-        withAnimation(MacPDFSlidePanelLayout.animation) { remotePDFRequest = request }
+        presentRemotePDFPreview(request)
     }
 
     private func configureCallbacks(for model: MacPortalBrowserModel) {
@@ -662,17 +667,18 @@ private struct MacPortalWorkspace: View {
         model.onPreviewPDFAttachment = { request in
             activePane = model.identifier == secondary.identifier ? .secondary : .primary
             remotePDFPane = preferences.slideDestination.pane(source: activePane, isSplit: isSplit)
-            withAnimation(MacPDFSlidePanelLayout.animation) {
-                remotePDFRequest = request
-            }
+            presentRemotePDFPreview(request)
         }
     }
 
+    private func presentRemotePDFPreview(_ request: MacPDFRemoteRequest) {
+        isRemotePDFClosing = false
+        remotePDFRequest = request
+    }
+
     private func closeRemotePDFPreview() {
-        withAnimation(MacPDFSlidePanelLayout.animation) {
-            remotePDFRequest = nil
-        }
-        refreshPDFLibraryState()
+        guard remotePDFRequest != nil else { return }
+        isRemotePDFClosing = true
     }
 
     private func refreshPDFLibraryState() {
@@ -774,7 +780,9 @@ private struct MacPortalWorkspace: View {
 struct MacResizableRemotePDFPanel: View {
     let request: MacPDFRemoteRequest
     let storesLocally: Bool
+    let isClosing: Bool
     let onClose: () -> Void
+    let onClosed: () -> Void
     var paneBounds: CGRect?
     var editorDirectory: URL?
     var containerBounds: CGRect?
@@ -793,9 +801,8 @@ struct MacResizableRemotePDFPanel: View {
                 for: container.width
             )
             let expanded = isPaneExpanded && paneBounds != nil
-            let localBounds = MacPDFSlidePanelLayout.frame(preferredWidth: preferredWidth, availableSize: container.size,
-                                                         expandedPane: expanded ? (containerBounds == nil ? paneBounds : CGRect(origin: .zero, size: container.size)) : nil)
-            let bounds = localBounds.offsetBy(dx: container.minX, dy: container.minY)
+            let bounds = MacPDFSlidePanelLayout.frame(preferredWidth: preferredWidth, availableSize: container.size,
+                                                      expandedPane: expanded ? (containerBounds == nil ? paneBounds : CGRect(origin: .zero, size: container.size)) : nil)
 
             ZStack(alignment: .leading) {
                 MacPDFMovableViewer(presentation: presentation, content: MacRemotePDFPreviewView(
@@ -816,7 +823,6 @@ struct MacResizableRemotePDFPanel: View {
                     },
                     editorDirectory: editorDirectory
                 ).ignoresSafeArea(.container, edges: .top))
-                .id(request.id)
 
                 if !presentation.isFullscreen && !expanded { MacPDFPanelResizeHandle()
                     .gesture(
@@ -855,7 +861,12 @@ struct MacResizableRemotePDFPanel: View {
                         .allowsHitTesting(false)
                 }
             }
+            .modifier(PortalAttachmentVolumeSlide(width: bounds.width, isClosing: isClosing, onClosed: onClosed))
+            .id(request.id)
             .position(x: bounds.midX, y: bounds.midY)
+            .frame(width: container.width, height: container.height)
+            .clipped()
+            .position(x: container.midX, y: container.midY)
             .transaction { transaction in
                 if isResizing {
                     transaction.animation = nil

@@ -1,4 +1,5 @@
 import Combine
+import CoreFoundation
 import Foundation
 import WebKit
 #if os(macOS)
@@ -124,8 +125,21 @@ final class PortalChartWebSession: ObservableObject {
     }
 }
 
+enum PortalInteractiveHTML {
+    static func isolatedDocument(data: Data, encoding: String) -> String? {
+        let ianaEncoding = CFStringConvertIANACharSetNameToEncoding(encoding as CFString)
+        guard ianaEncoding != kCFStringEncodingInvalidId,
+              let html = String(data: data, encoding: String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(ianaEncoding))) else { return nil }
+        let policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; base-uri 'none'; form-action 'none'"
+        return """
+            <!doctype html><meta http-equiv="Content-Security-Policy" content="\(policy)"><meta name="referrer" content="no-referrer">
+            \(html)
+            """
+    }
+}
+
 enum PortalMarkdownEditorURL {
-    enum Mode { case preview, edit, share, externalHTML }
+    enum Mode { case preview, edit, share }
 
     static func forArtifact(_ source: URL, origin: String, mode: Mode = .edit) -> URL? {
         guard let file = URLComponents(url: source, resolvingAgainstBaseURL: false),
@@ -133,12 +147,6 @@ enum PortalMarkdownEditorURL {
               file.scheme == portal.scheme, file.host == portal.host, file.port == portal.port,
               file.user == nil, file.password == nil,
               file.percentEncodedPath.range(of: #"^/api/artifacts/files/[A-Za-z0-9_-]{1,120}$"#, options: .regularExpression) != nil else { return nil }
-        if mode == .externalHTML {
-            portal.path = file.path
-            portal.queryItems = [URLQueryItem(name: "original", value: "1")]
-            portal.fragment = nil
-            return portal.url
-        }
         portal.path = "/markdown/files/" + source.lastPathComponent
         var query = [URLQueryItem(name: "embedded", value: "1"), URLQueryItem(name: "native", value: "1")]
         if mode == .edit { query.append(URLQueryItem(name: "edit", value: "1")) }

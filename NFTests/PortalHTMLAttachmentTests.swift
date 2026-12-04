@@ -16,21 +16,6 @@ struct PortalHTMLAttachmentTests {
         #expect(!PortalTextAttachment.isHTMLFileName("보고서.md"))
     }
 
-    @Test func externalBrowserUsesOnlyTheAuthenticatedOriginalAttachmentURL() {
-        let origin = "https://portal.example"
-        let incoming = URL(string: source.absoluteString + "?download=1#section")!
-        let url = PortalMarkdownEditorURL.forArtifact(incoming, origin: origin, mode: .externalHTML)
-        #expect(url?.absoluteString == source.absoluteString + "?original=1")
-        for address in [
-            "https://other.example/api/artifacts/files/report",
-            "https://portal.example:8443/api/artifacts/files/report",
-            "https://user@portal.example/api/artifacts/files/report",
-            "https://portal.example/api/artifacts/files/report/markdown",
-        ] {
-            #expect(PortalMarkdownEditorURL.forArtifact(URL(string: address)!, origin: origin, mode: .externalHTML) == nil)
-        }
-    }
-
     @Test func preservesHTMLBytesAndUsesBOMThenDeclaredEncoding() throws {
         let html = Data("<meta charset='EUC-KR'><h1>보고서</h1>".utf8)
         let response = try #require(HTTPURLResponse(url: source, statusCode: 200, httpVersion: nil,
