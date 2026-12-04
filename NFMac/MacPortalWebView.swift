@@ -148,6 +148,7 @@ struct MacPortalWebView: NSViewRepresentable {
         controller.add(context.coordinator, name: "NFPortalMacPageZoom")
         controller.add(context.coordinator, name: "NFPortalWorkspace")
         controller.add(context.coordinator, name: "NFPortalMacGlobalSearch")
+        controller.add(context.coordinator, name: "NFPortalMacProjectEntry")
         controller.add(context.coordinator, name: "NFPortalMacPaneFocus")
         controller.add(context.coordinator, name: "NFPortalMacSidebarNavigation")
         controller.add(context.coordinator, name: "NFPortalMacSidebarHover")
@@ -250,6 +251,7 @@ struct MacPortalWebView: NSViewRepresentable {
             "NFPortalMacPageZoom",
             "NFPortalWorkspace",
             "NFPortalMacGlobalSearch",
+            "NFPortalMacProjectEntry",
             "NFPortalMacPaneFocus",
             "NFPortalMacSidebarNavigation",
             "NFPortalMacSidebarHover",
@@ -329,12 +331,14 @@ struct MacPortalWebView: NSViewRepresentable {
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
             liveDetailPDF.reset()
             model.onSlideRoutingMessage?(["action": "reset"])
+            NotificationCenter.default.post(name: .macPortalProjectEntry, object: model, userInfo: ["action": "navigation"])
             model.refreshNavigationState()
             model.applySidebarVisibility()
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             liveDetailPDF.reset()
+            NotificationCenter.default.post(name: .macPortalProjectEntry, object: model, userInfo: ["action": "navigation"])
         }
 
         func webView(
@@ -818,6 +822,13 @@ struct MacPortalWebView: NSViewRepresentable {
                       let url = message.frameInfo.request.url, url.scheme == "https", MacPortalConfig.isPortalURL(url),
                       let record = message.body as? [String: Any], let enabled = record["enabled"] as? Bool else { return }
                 NotificationCenter.default.post(name: .init("nfPortalWorkspaceRequest"), object: model, userInfo: ["enabled": enabled])
+            case "NFPortalMacProjectEntry":
+                guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url,
+                      url.scheme == "https", MacPortalConfig.isPortalURL(url),
+                      let record = message.body as? [String: Any], let action = record["action"] as? String,
+                      ["locked", "clear", "unlocked"].contains(action),
+                      let lockID = record["lockId"] as? String, !lockID.isEmpty, lockID.count <= 400 else { return }
+                NotificationCenter.default.post(name: .macPortalProjectEntry, object: model, userInfo: record)
             case "NFPortalMacGlobalSearch":
                 guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url,
                       url.scheme == "https", MacPortalConfig.isPortalURL(url), let action = message.body as? String,

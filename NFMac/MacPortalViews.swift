@@ -311,6 +311,9 @@ private struct MacPortalWorkspace: View {
     @State private var slideRouter = MacPortalSlideRouter()
     @State private var slideRoutingError: String?
     @State private var workspaceRequestBusy = false
+    @State private var entryChallenges: [MacPortalPaneSelection: MacProjectEntryChallenge] = [:]
+    @State private var entryFallbackID: String?
+    @State private var entryResumeID: UUID?
     @State private var isSplit = false
     @State private var activePane: MacPortalPaneSelection = .primary
     @State private var isPDFLibraryPresented = false
@@ -323,6 +326,14 @@ private struct MacPortalWorkspace: View {
     @State private var paneFrames: [MacPortalPaneSelection: CGRect] = [:]
     @State private var primaryPaneWidth: CGFloat = 0
     @State private var titlebarLeadingInset: CGFloat = 0
+
+    private var sharedEntry: MacProjectEntryChallenge? {
+        guard isSplit, let left = entryChallenges[.primary], left.id == entryChallenges[.secondary]?.id else { return nil }
+        return left
+    }
+
+    private var showsSharedEntry: Bool { sharedEntry.map { $0.id != entryFallbackID } ?? false }
+    private var shieldsWorkspace: Bool { showsSharedEntry || entryResumeID != nil }
 
     var body: some View {
         HSplitView {
@@ -353,6 +364,12 @@ private struct MacPortalWorkspace: View {
                     onSidebarNavigate: navigateFromSharedSidebar
                 )
                 .frame(minWidth: 480)
+                .overlay {
+                    if sharedEntry?.id == entryFallbackID, entryFallbackID != nil {
+                        secondary.themeBackground
+                    }
+                }
+                .accessibilityHidden(sharedEntry?.id == entryFallbackID && entryFallbackID != nil)
                 .background(MacPortalTabDropRegion(transfer: tabTransfer, pane: secondary.identifier))
                 .overlay { if tabTransfer.targetPane == secondary.identifier { MacPortalTabDropHighlight() } }
                 .background {
@@ -362,6 +379,8 @@ private struct MacPortalWorkspace: View {
                 }
             }
         }
+        .allowsHitTesting(!shieldsWorkspace)
+        .accessibilityHidden(shieldsWorkspace)
         .coordinateSpace(name: "portal.workspace")
         .ignoresSafeArea(.container, edges: .top)
         .onPreferenceChange(MacPortalPaneFramesPreferenceKey.self) { paneFrames = $0 }
@@ -406,7 +425,15 @@ private struct MacPortalWorkspace: View {
             slideRouter.onFailure = nil
         }
         .onChange(of: preferences.slideDestination) { _, _ in configureSlideRouting() }
-        .onChange(of: isSplit) { _, _ in configureSlideRouting() }
+        .onChange(of: isSplit) { _, split in
+            configureSlideRouting()
+            if !split {
+                entryChallenges[.secondary] = nil
+                entryFallbackID = nil
+                entryResumeID = nil
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .macPortalProjectEntry)) { receiveProjectEntry($0) }
         .onReceive(NotificationCenter.default.publisher(for: .init("nfPortalWorkspaceRequest"))) { note in
             guard let source = note.object as? MacPortalBrowserModel,
                   source === primary || source === secondary,
@@ -475,6 +502,31 @@ private struct MacPortalWorkspace: View {
                     onClose: { globalSearchPane = nil })
             }
         }
+        .overlay {
+            if shieldsWorkspace {
+                ZStack {
+                    primary.themeBackground
+                    if entryResumeID != nil {
+                        ProgressView("잠금 해제 확인 중…")
+                    } else if let challenge = sharedEntry {
+                        MacProjectEntryPrompt(challenge: challenge, submit: { credential in
+                            let result = try await projectEntryCommand("unlock", model: primary, lockID: challenge.id, credential: credential)
+                            if ["reset", "reloadRequired"].contains(result["mode"] ?? "") {
+                                entryFallbackID = challenge.id
+                                primary.webView?.window?.makeFirstResponder(primary.webView)
+                            }
+                            if let error = result["error"] { return error }
+                            return ["entry", "reload", "reset"].contains(result["mode"] ?? "") ? nil : "잠금 상태를 확인한 뒤 다시 시도해 주세요."
+                        }, showRecovery: {
+                            entryFallbackID = challenge.id
+                            primary.webView?.window?.makeFirstResponder(primary.webView)
+                        })
+                        .id(challenge.id)
+                    }
+                }
+                .foregroundStyle(primary.themeForeground)
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .init("nfPortalMacGlobalSearch"))) { note in
             guard let model = note.object as? MacPortalBrowserModel, model === primary || model === secondary else { return }
             primary.dismissTransientSidebarAfterSelection()
@@ -487,6 +539,53 @@ private struct MacPortalWorkspace: View {
                 return true
             }).frame(width: 0, height: 0)
         }
+    }
+
+    private func receiveProjectEntry(_ notification: Notification) {
+        guard let source = notification.object as? MacPortalBrowserModel, source === primary || source === secondary,
+              let action = notification.userInfo?["action"] as? String else { return }
+        let pane: MacPortalPaneSelection = source === primary ? .primary : .secondary
+        guard pane == .primary || isSplit else { return }
+        if action == "navigation" {
+            entryChallenges[pane] = nil
+            entryFallbackID = nil
+            return
+        }
+        guard let lockID = notification.userInfo?["lockId"] as? String else { return }
+        if action == "locked", let title = notification.userInfo?["title"] as? String {
+            entryChallenges[pane] = MacProjectEntryChallenge(id: lockID, title: title, canRecover: notification.userInfo?["canRecover"] as? Bool ?? false)
+            return
+        }
+        if entryChallenges[pane]?.id == lockID { entryChallenges[pane] = nil }
+        // A Server Action may re-render the submitting view before its success message.
+        guard action == "unlocked", isSplit else { return }
+        entryFallbackID = nil
+        let opposite: MacPortalPaneSelection = pane == .primary ? .secondary : .primary
+        guard entryChallenges[opposite]?.id == lockID else { return }
+        let model = opposite == .primary ? primary : secondary
+        let attempt = UUID()
+        entryResumeID = attempt
+        Task { @MainActor in
+            defer { if entryResumeID == attempt { entryResumeID = nil } }
+            for delay in [0, 100, 250] {
+                if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
+                guard entryResumeID == attempt, entryChallenges[opposite]?.id == lockID else { return }
+                let result = try? await projectEntryCommand("resume", model: model, lockID: lockID)
+                if result?["mode"] == "entry" { return }
+            }
+        }
+    }
+
+    private func projectEntryCommand(_ action: String, model: MacPortalBrowserModel, lockID: String, credential: String? = nil) async throws -> [String: String] {
+        guard let view = model.webView, let url = view.url, url.scheme == "https", MacPortalConfig.isPortalURL(url) else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        let result = try await view.callAsyncJavaScript(
+            "return await window.__nfMacProjectEntry?.(action, lockID, credential) ?? { mode: 'unavailable' };",
+            arguments: ["action": action, "lockID": lockID, "credential": credential ?? ""],
+            in: nil, contentWorld: .page
+        )
+        return result as? [String: String] ?? [:]
     }
 
     private func showGlobalSearch(resuming: Bool = false) {
