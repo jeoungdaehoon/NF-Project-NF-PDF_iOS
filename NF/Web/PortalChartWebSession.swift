@@ -125,7 +125,7 @@ final class PortalChartWebSession: ObservableObject {
 }
 
 enum PortalMarkdownEditorURL {
-    enum Mode { case preview, edit, share }
+    enum Mode { case preview, edit, share, externalHTML }
 
     static func forArtifact(_ source: URL, origin: String, mode: Mode = .edit) -> URL? {
         guard let file = URLComponents(url: source, resolvingAgainstBaseURL: false),
@@ -133,6 +133,12 @@ enum PortalMarkdownEditorURL {
               file.scheme == portal.scheme, file.host == portal.host, file.port == portal.port,
               file.user == nil, file.password == nil,
               file.percentEncodedPath.range(of: #"^/api/artifacts/files/[A-Za-z0-9_-]{1,120}$"#, options: .regularExpression) != nil else { return nil }
+        if mode == .externalHTML {
+            portal.path = file.path
+            portal.queryItems = [URLQueryItem(name: "original", value: "1")]
+            portal.fragment = nil
+            return portal.url
+        }
         portal.path = "/markdown/files/" + source.lastPathComponent
         var query = [URLQueryItem(name: "embedded", value: "1"), URLQueryItem(name: "native", value: "1")]
         if mode == .edit { query.append(URLQueryItem(name: "edit", value: "1")) }

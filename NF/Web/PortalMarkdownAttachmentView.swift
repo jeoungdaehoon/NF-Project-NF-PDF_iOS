@@ -142,6 +142,13 @@ struct PortalMarkdownAttachmentView: View {
                             Label("PDF 외부 공유하기", systemImage: "square.and.arrow.up")
                         }
                         .disabled(!controller.isReady || isSharing)
+                        if document.isHTML,
+                           let url = PortalMarkdownEditorURL.forArtifact(source, origin: PortalConfig.portalOrigin, mode: .externalHTML) {
+                            Link(destination: url) {
+                                Label("외부 웹 페이지 보기", systemImage: "safari")
+                            }
+                            .accessibilityIdentifier("attachment.viewer.html.openBrowser")
+                        }
                         if case .html(let data, _) = document {
                             Button { exportOriginal(data, share: true) } label: {
                                 Label("다른 앱에서 열기", systemImage: "arrow.up.right.square")
