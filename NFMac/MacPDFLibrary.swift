@@ -722,6 +722,7 @@ struct MacRemotePDFPreviewView: View {
     @State private var errorMessage: String?
     @State private var didStoreLocally = false
     @State private var markdownSearchQuery = ""
+    @FocusState private var isMarkdownSearchFocused: Bool
     @State private var isMoreMenuPresented = false
     @State private var pendingMoreMenuAction: MoreMenuAction?
     @State private var detailWorkspace: DetailPDFWorkspace?
@@ -902,6 +903,7 @@ struct MacRemotePDFPreviewView: View {
                         .foregroundStyle(.secondary)
                     TextField("문구 검색", text: $markdownSearchQuery)
                         .textFieldStyle(.plain)
+                        .focused($isMarkdownSearchFocused)
                         .onSubmit { markdownPreviewController.find(markdownSearchQuery) }
                         .onChange(of: markdownSearchQuery) { _, query in
                             markdownPreviewController.find(query)
@@ -940,6 +942,13 @@ struct MacRemotePDFPreviewView: View {
                 .padding(.horizontal, 16)
                 .frame(height: 44)
                 .background(Color(red: 0.11, green: 0.15, blue: 0.19))
+                .background(MacMarkdownFindShortcuts(
+                    focusSearch: { isMarkdownSearchFocused = true },
+                    moveSearch: { backwards in
+                        guard !markdownSearchQuery.isEmpty else { return }
+                        markdownPreviewController.find(markdownSearchQuery, backwards: backwards)
+                    }
+                ))
             }
             if let attachmentPreviewDescription {
                 HStack {

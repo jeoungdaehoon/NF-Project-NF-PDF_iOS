@@ -11,24 +11,72 @@ final class MacMarkdownPreviewController: NSObject, ObservableObject, NSSharingS
     weak var webView: WKWebView?
     private var sharingPicker: NSSharingServicePicker?
     private var sharedPDFURL: URL?
-    private var latestSearchQuery = ""
+    private var searchGeneration = 0
 
     func find(_ query: String, backwards: Bool = false) {
         guard isReady, let webView else { return }
-        latestSearchQuery = query
+        searchGeneration += 1
+        let generation = searchGeneration
         guard !query.isEmpty else {
             searchHasMatch = nil
-            webView.evaluateJavaScript("window.getSelection().removeAllRanges()", completionHandler: nil)
+            webView.evaluateJavaScript(Self.clearSearchResult, in: nil, in: .defaultClient, completionHandler: nil)
             return
         }
         let configuration = WKFindConfiguration()
         configuration.backwards = backwards
         configuration.wraps = true
-        webView.find(query, configuration: configuration) { [weak self] result in
-            guard self?.latestSearchQuery == query else { return }
-            self?.searchHasMatch = result.matchFound
+        webView.find(query, configuration: configuration) { [weak self, weak webView] result in
+            guard let self, let webView, self.webView === webView, self.searchGeneration == generation else { return }
+            self.searchHasMatch = result.matchFound
+            let script = result.matchFound ? Self.revealSearchResult : Self.clearSearchResult
+            webView.evaluateJavaScript(script, in: nil, in: .defaultClient, completionHandler: nil)
         }
     }
+
+    private static let clearSearchResult = """
+        CSS.highlights?.delete('nf-attachment-find');
+        window.getSelection()?.removeAllRanges();
+        """
+
+    private static let revealSearchResult = """
+        (() => {
+            const selection = window.getSelection();
+            if (!selection?.rangeCount || selection.isCollapsed) return;
+            const range = selection.getRangeAt(0);
+            if (CSS.highlights && globalThis.Highlight) {
+                if (!globalThis.nfAttachmentFindStyle) {
+                    const style = document.createElement('style');
+                    style.textContent = '::highlight(nf-attachment-find) { background-color: #ffd978; color: #251900; text-decoration: underline 2px #a65300; }';
+                    document.head.append(style);
+                    globalThis.nfAttachmentFindStyle = style;
+                }
+                CSS.highlights.set('nf-attachment-find', new Highlight(range.cloneRange()));
+            }
+
+            let container = range.startContainer;
+            if (container.nodeType !== Node.ELEMENT_NODE) container = container.parentElement;
+            // Center the matched text rather than its entire paragraph or overflowing code line.
+            for (; container && container !== document.scrollingElement; container = container.parentElement) {
+                const { overflowX, overflowY } = getComputedStyle(container);
+                const horizontal = /^(auto|scroll)$/.test(overflowX) && container.scrollWidth > container.clientWidth;
+                const vertical = /^(auto|scroll)$/.test(overflowY) && container.scrollHeight > container.clientHeight;
+                if (!horizontal && !vertical) continue;
+                const bounds = container.getBoundingClientRect();
+                const match = range.getBoundingClientRect();
+                container.scrollBy({
+                    left: horizontal ? match.left + match.width / 2 - bounds.left - container.clientLeft - container.clientWidth / 2 : 0,
+                    top: vertical ? match.top + match.height / 2 - bounds.top - container.clientTop - container.clientHeight / 2 : 0,
+                    behavior: 'instant'
+                });
+            }
+            const match = range.getBoundingClientRect();
+            window.scrollBy({
+                left: match.left + match.width / 2 - document.documentElement.clientWidth / 2,
+                top: match.top + match.height / 2 - window.innerHeight / 2,
+                behavior: 'instant'
+            });
+        })()
+        """
 
     func sharePDF(fileName: String) {
         guard isReady, !isSharing, let webView else { return }
@@ -104,6 +152,53 @@ final class MacMarkdownPreviewController: NSObject, ObservableObject, NSSharingS
         alert.messageText = "PDF 공유 파일을 만들지 못했습니다."
         alert.informativeText = error.localizedDescription
         alert.runModal()
+    }
+}
+
+/// Observes shortcuts only while the attachment's search bar belongs to the key window.
+struct MacMarkdownFindShortcuts: NSViewRepresentable {
+    let focusSearch: () -> Void
+    let moveSearch: (Bool) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(shortcuts: self) }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        let coordinator = context.coordinator
+        coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak view, weak coordinator] event in
+            guard let view, let window = view.window, event.window === window, window.isKeyWindow,
+                  !view.isHiddenOrHasHiddenAncestor, let coordinator else { return event }
+            let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            let modifiers = flags.subtracting(.shift)
+            guard modifiers == .command || modifiers == .control else { return event }
+            let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            let hasNonLatinKey = key.unicodeScalars.contains { !$0.isASCII }
+            if !flags.contains(.shift), key == "f" || hasNonLatinKey && event.keyCode == 3 {
+                if !event.isARepeat { coordinator.shortcuts.focusSearch() }
+                return nil
+            }
+            if key == "g" || hasNonLatinKey && event.keyCode == 5 {
+                coordinator.shortcuts.moveSearch(flags.contains(.shift))
+                return nil
+            }
+            return event
+        }
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        context.coordinator.shortcuts = self
+    }
+
+    static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
+        if let monitor = coordinator.monitor { NSEvent.removeMonitor(monitor) }
+    }
+
+    final class Coordinator {
+        var shortcuts: MacMarkdownFindShortcuts
+        var monitor: Any?
+
+        init(shortcuts: MacMarkdownFindShortcuts) { self.shortcuts = shortcuts }
     }
 }
 
