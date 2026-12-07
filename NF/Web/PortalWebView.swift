@@ -418,6 +418,7 @@ private struct PortalWebViewContent: UIViewRepresentable {
         /// JavaScript Bridge를 연결하기 위한 UserContentController 입니다.
         let userContentController = WKUserContentController()
         userContentController.addScriptMessageHandler(context.coordinator.liveDetailPDF, contentWorld: .page, name: LiveDetailPDF.bridgeName)
+        userContentController.addScriptMessageHandler(context.coordinator.pdfLibrarySearch, contentWorld: .page, name: PortalPDFLibrarySearch.bridgeName)
 #if !targetEnvironment(macCatalyst)
         userContentController.add(context.coordinator, name: "NFPortalWorkspace")
         userContentController.add(context.coordinator, name: "NFMeeting")
@@ -537,6 +538,7 @@ private struct PortalWebViewContent: UIViewRepresentable {
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
         coordinator.liveDetailPDF.reset()
         webView.configuration.userContentController.removeScriptMessageHandler(forName: LiveDetailPDF.bridgeName, contentWorld: .page)
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: PortalPDFLibrarySearch.bridgeName, contentWorld: .page)
         PortalMeeting.shared.stopInlinePlayback()
         coordinator.parent.workspace?.detach(coordinator.parent.pane)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "NFPortalWorkspace")
@@ -571,6 +573,9 @@ extension PortalWebViewContent {
      */
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIDocumentPickerDelegate {
         let liveDetailPDF = LiveDetailPDF()
+        let pdfLibrarySearch = PortalPDFLibrarySearch(origin: PortalConfig.portalOrigin) {
+            PortalPDFLocalStorageRepository().documents().filter { !$0.isDeleted }.map { ($0.id, $0.fileName) }
+        }
         var cloudAuthPopup: PortalCloudAuthPopup?
         /// Google 로그인 Bridge 이름 입니다.
         static let googleLoginBridgeName = "NFPortalIOSGoogleLogin"
@@ -892,12 +897,13 @@ extension PortalWebViewContent {
                 return
             }
             /// 첨부 파일/다운로드 URL은 현재 Portal WebView를 덮지 않도록 외부 열기로 분리합니다.
-            if let link = PDFNoteWorkspaceState.libraryInvocation(url),
+            let noteLibraryLink = PDFNoteWorkspaceState.libraryInvocation(url)
+            if let documentID = noteLibraryLink?.id ?? pdfLibrarySearch.localID(url),
                navigationAction.sourceFrame.isMainFrame,
-               let source = navigationAction.sourceFrame.request.url, viewModel.isPortalURL(source) {
-                if let local = PortalPDFLocalStorageRepository().documents().first(where: { $0.id == link.id && $0.deletedAt == nil }) {
+               let source = navigationAction.sourceFrame.request.url, pdfLibrarySearch.isPortalURL(source) {
+                if let local = PortalPDFLocalStorageRepository().documents().first(where: { $0.id == documentID && $0.deletedAt == nil }) {
                     var item = PortalAttachmentPreviewItem(localDocument: local)
-                    item.initialFreeNote = link.note
+                    item.initialFreeNote = noteLibraryLink?.note
                     parent.onPreviewAttachment(item)
                 } else {
                     webView.evaluateJavaScript("alert('이 기기에서 연결된 PDF를 찾을 수 없습니다.')")
@@ -1003,6 +1009,7 @@ extension PortalWebViewContent {
         private func isAttachmentNavigationURL(_ url: URL) -> Bool {
             /// Portal 내부 첨부 파일 API는 이미지/PDF 등을 현재 WebView에 바로 표시할 수 있어 사용자가 원래 페이지로 돌아가기 어려워집니다.
             if url.path.hasPrefix("/api/artifacts/files") { return true }
+            if pdfLibrarySearch.isPortalURL(url), url.path.hasPrefix("/api/pdf-library/") { return true }
             /// 다운로드 Query가 명시된 URL은 화면 전환 대상이 아니라 파일 처리 대상입니다.
             if URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: { $0.name.lowercased() == "download" }) == true { return true }
             /// file/blob/data URL은 Portal 화면 Navigation으로 유지할 대상이 아니므로 현재 WebView 로드를 차단합니다.

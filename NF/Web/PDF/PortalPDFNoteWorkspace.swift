@@ -4,6 +4,42 @@ import SwiftUI
 import WebKit
 
 @MainActor
+final class PortalPDFLibrarySearch: NSObject, WKScriptMessageHandlerWithReply {
+    static let bridgeName = "NFPortalPDFLibrarySearch"
+    private let origin: URL
+    private let documents: () -> [(id: String, title: String)]
+
+    init(origin: String, documents: @escaping () -> [(id: String, title: String)]) {
+        self.origin = URL(string: origin)!
+        self.documents = documents
+    }
+
+    func isPortalURL(_ url: URL) -> Bool {
+        url.scheme == "https" && url.host == origin.host && (url.port == nil || url.port == 443)
+    }
+
+    func localID(_ url: URL) -> String? {
+        guard isPortalURL(url), url.query == nil, url.fragment == nil,
+              url.path.range(of: "^/pdf-library/local/[a-zA-Z0-9_-]{1,120}$", options: .regularExpression) != nil
+        else { return nil }
+        return url.lastPathComponent
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame, let frameURL = message.frameInfo.request.url,
+              let currentURL = message.webView?.url, isPortalURL(frameURL), isPortalURL(currentURL),
+              let query = message.body as? String, query.utf16.count <= 80 else {
+            replyHandler([], nil)
+            return
+        }
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = documents().lazy.filter { term.isEmpty || $0.title.localizedCaseInsensitiveContains(term) }
+        replyHandler(matches.prefix(12).map { ["id": $0.id, "title": $0.title] }, nil)
+    }
+}
+
+@MainActor
 final class PDFNoteWorkspaceState: ObservableObject {
     enum Mode: String {
         case popup, slide, split, note

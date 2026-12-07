@@ -132,6 +132,7 @@ struct MacPortalWebView: NSViewRepresentable {
         let controller = WKUserContentController()
         model.livePDFSurface.bridge = context.coordinator.liveDetailPDF
         controller.addScriptMessageHandler(context.coordinator.liveDetailPDF, contentWorld: .page, name: LiveDetailPDF.bridgeName)
+        controller.addScriptMessageHandler(context.coordinator.pdfLibrarySearch, contentWorld: .page, name: PortalPDFLibrarySearch.bridgeName)
         controller.addUserScript(WKUserScript(source: Self.slideConfigurationScript(model.slideRoutingConfiguration),
             injectionTime: .atDocumentStart, forMainFrameOnly: true))
         controller.addUserScript(WKUserScript(
@@ -260,6 +261,7 @@ struct MacPortalWebView: NSViewRepresentable {
         ]
             .forEach(controller.removeScriptMessageHandler(forName:))
         controller.removeScriptMessageHandler(forName: LiveDetailPDF.bridgeName, contentWorld: .page)
+        controller.removeScriptMessageHandler(forName: PortalPDFLibrarySearch.bridgeName, contentWorld: .page)
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
         if let commandWebView = webView as? MacPortalCommandWebView {
@@ -282,6 +284,9 @@ struct MacPortalWebView: NSViewRepresentable {
         var lastAppliedPDFDocumentCount: Int?
         var lastSlideConfiguration: String?
         let liveDetailPDF = LiveDetailPDF()
+        let pdfLibrarySearch = PortalPDFLibrarySearch(origin: MacPortalConfig.origin) {
+            MacPDFLocalStorageRepository().documents().filter { !$0.isDeleted }.map { ($0.id, $0.fileName) }
+        }
         private var popupWindows: [ObjectIdentifier: NSWindow] = [:]
         private var popupWebViews: [ObjectIdentifier: WKWebView] = [:]
         private var sharingPicker: NSSharingServicePicker?
@@ -368,12 +373,13 @@ struct MacPortalWebView: NSViewRepresentable {
                 decisionHandler(.cancel)
                 return
             }
-            if let link = PDFNoteWorkspaceState.libraryInvocation(url),
+            let noteLibraryLink = PDFNoteWorkspaceState.libraryInvocation(url)
+            if let documentID = noteLibraryLink?.id ?? pdfLibrarySearch.localID(url),
                navigationAction.sourceFrame.isMainFrame,
-               let source = navigationAction.sourceFrame.request.url, MacPortalConfig.isPortalURL(source) {
-                if let local = MacPDFLocalStorageRepository().documents().first(where: { $0.id == link.id && !$0.isDeleted }) {
+               let source = navigationAction.sourceFrame.request.url, pdfLibrarySearch.isPortalURL(source) {
+                if let local = MacPDFLocalStorageRepository().documents().first(where: { $0.id == documentID && !$0.isDeleted }) {
                     model.onPreviewPDFAttachment?(MacPDFRemoteRequest(
-                        url: local.localFileURL, cookieHeader: nil, localDocument: local, initialFreeNote: link.note
+                        url: local.localFileURL, cookieHeader: nil, localDocument: local, initialFreeNote: noteLibraryLink?.note
                     ))
                 } else {
                     webView.evaluateJavaScript("alert('이 기기에서 연결된 PDF를 찾을 수 없습니다.')")
@@ -936,6 +942,7 @@ struct MacPortalWebView: NSViewRepresentable {
 
         private func isAttachmentNavigationURL(_ url: URL) -> Bool {
             if url.path.hasPrefix("/api/artifacts/files") { return true }
+            if pdfLibrarySearch.isPortalURL(url), url.path.hasPrefix("/api/pdf-library/") { return true }
             if url.pathExtension.lowercased() == "pdf" { return true }
             if MacAttachmentQuickLookKind.handlesNavigation(url) { return true }
             if URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: {
