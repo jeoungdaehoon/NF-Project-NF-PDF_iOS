@@ -25,8 +25,22 @@ enum MacNumbersChartFile {
         }
     }
 
-    static func libraryItems() async throws -> [LibraryItem] {
+    // Only reuse titles recently displayed by the file list in this login.
+    @MainActor private static var directory: (session: Int, expires: Date, rows: [[String: String]])?
+
+    @MainActor static func recentDirectory() async -> [[String: String]] {
         let url = URL(string: MacPortalConfig.origin + "/api/artifacts/charts")!
+        guard directory != nil, let cookie = await MacPDFGoogleDrive.cookieHeader(for: url),
+              let snapshot = directory, snapshot.session == cookie.hashValue, snapshot.expires > Date() else {
+            directory = nil
+            return []
+        }
+        return snapshot.rows
+    }
+
+    @MainActor static func libraryItems() async throws -> [LibraryItem] {
+        let url = URL(string: MacPortalConfig.origin + "/api/artifacts/charts")!
+        directory = nil
         guard let cookie = await MacPDFGoogleDrive.cookieHeader(for: url) else { return [] }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.setValue(cookie, forHTTPHeaderField: "Cookie")
@@ -38,7 +52,11 @@ enum MacNumbersChartFile {
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw failure("차트 목록을 불러오지 못했습니다.") }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .millisecondsSince1970
-        return try decoder.decode([LibraryItem].self, from: data).filter { $0.source != nil }
+        let items = try decoder.decode([LibraryItem].self, from: data).filter { $0.source != nil }
+        try Task.checkCancellation()
+        directory = (cookie.hashValue, Date().addingTimeInterval(120),
+                     items.map { ["sourceId": $0.sourceId, "name": $0.name] })
+        return items
     }
 
     private struct Result: Decodable {
@@ -102,6 +120,7 @@ enum MacNumbersChartFile {
               let path = result?.path, let url = editorURL(path: path, source: source), let name = result?.name else {
             throw failure(result?.error ?? "Drive에 NF 차트 파일을 만들지 못했습니다.")
         }
+        await MainActor.run { directory = nil }
         NotificationCenter.default.post(name: libraryChanged, object: nil)
         return (url, name)
     }

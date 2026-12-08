@@ -28,8 +28,24 @@ final class PortalPDFLibrarySearch: NSObject, WKScriptMessageHandlerWithReply {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
         guard message.frameInfo.isMainFrame, let frameURL = message.frameInfo.request.url,
-              let currentURL = message.webView?.url, isPortalURL(frameURL), isPortalURL(currentURL),
-              let query = message.body as? String, query.utf16.count <= 80 else {
+              let currentURL = message.webView?.url, isPortalURL(frameURL), isPortalURL(currentURL) else {
+            replyHandler([], nil)
+            return
+        }
+        #if os(macOS)
+        if let request = message.body as? [String: String], request["kind"] == "chartDirectory" {
+            Task { @MainActor in
+                let rows = await MacNumbersChartFile.recentDirectory()
+                guard let url = message.webView?.url, isPortalURL(url) else {
+                    replyHandler([], nil)
+                    return
+                }
+                replyHandler(rows, nil)
+            }
+            return
+        }
+        #endif
+        guard let query = message.body as? String, query.utf16.count <= 80 else {
             replyHandler([], nil)
             return
         }
