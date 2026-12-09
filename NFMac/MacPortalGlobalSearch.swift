@@ -19,6 +19,7 @@ struct MacPortalSearchResult: Decodable, Identifiable {
         case "calendar": "달력 일정"
         case "menu", "library": "메뉴"
         case "pdf": "PDF"
+        case "html": "HTML"
         default: "문서"
         }
     }
@@ -159,10 +160,10 @@ struct MacPortalGlobalSearch: View {
             let compact = normalizedPortalSearchTitle(title).replacingOccurrences(of: " ", with: "")
             return terms.allSatisfy { compact.contains($0) }
         }
-        let library = includesLibrary && matches("파일 리스트 PDF 문서함")
+        let library = includesLibrary && matches("파일 리스트 PDF HTML 문서함")
             ? [MacPortalSearchResult(id: "pdf-library", title: "파일 리스트", kind: "library")] : []
         let local = pdfs.filter { matches($0.fileName) }.prefix(30).map {
-            MacPortalSearchResult(id: "pdf:" + $0.id, title: $0.fileName, kind: "pdf", document: $0)
+            MacPortalSearchResult(id: "pdf:" + $0.id, title: $0.fileName, kind: $0.isHTML ? "html" : "pdf", document: $0)
         }
         let current = exact
         let previous = (current == nil ? coveringPage?.items : nil) ?? history.filter { $0.query != term }.flatMap(\.page.items)

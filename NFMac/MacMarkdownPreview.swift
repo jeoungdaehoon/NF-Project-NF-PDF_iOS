@@ -280,10 +280,11 @@ struct MacHTMLPreviewView: NSViewRepresentable {
     let interactiveHTML: Bool
     let controller: MacMarkdownPreviewController
 
+    static let fileExtensions = ["html", "htm", "xhtml"]
+
     static func matches(fileName: String, sourceURL: URL, mimeType: String) -> Bool {
-        let extensions = ["html", "htm", "xhtml"]
-        return extensions.contains((fileName as NSString).pathExtension.lowercased())
-            || extensions.contains(sourceURL.pathExtension.lowercased())
+        fileExtensions.contains((fileName as NSString).pathExtension.lowercased())
+            || fileExtensions.contains(sourceURL.pathExtension.lowercased())
             || ["text/html", "application/xhtml+xml"].contains(mimeType)
     }
 

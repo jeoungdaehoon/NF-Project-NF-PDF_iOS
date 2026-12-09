@@ -480,7 +480,7 @@ private struct MacPortalWorkspace: View {
             }
         }
         .sheet(isPresented: $isPDFLibraryPresented, onDismiss: refreshPDFLibraryState) {
-            MacPDFLibraryView(onSelectChart: openLibraryChart)
+            MacPDFLibraryView(onSelectAttachment: openLibraryAttachment)
                 .frame(minWidth: 820, minHeight: 620)
         }
         .overlay {
@@ -489,7 +489,7 @@ private struct MacPortalWorkspace: View {
                     let container = MacPDFSlidePanelLayout.containerFrame(paneBounds: isSplit ? paneFrames[.secondary] : nil, availableSize: geometry.size)
                     let frame = MacPDFSlidePanelLayout.frame(preferredWidth: nil, availableSize: container.size)
                         .offsetBy(dx: container.minX, dy: container.minY)
-                    MacPDFLibraryView(onRequestClose: dismissSearchPDFLibrary, onSelectDocument: openSearchPDF, onSelectChart: openLibraryChart)
+                    MacPDFLibraryView(onRequestClose: dismissSearchPDFLibrary, onSelectDocument: openSearchPDF, onSelectAttachment: openLibraryAttachment)
                         .frame(width: frame.width, height: frame.height)
                         .background(Color(nsColor: .windowBackgroundColor))
                         .clipped()
@@ -640,7 +640,7 @@ private struct MacPortalWorkspace: View {
         withAnimation(MacPDFSlidePanelLayout.animation) { showsSearchPDFLibrary = false }
     }
 
-    private func openLibraryChart(_ request: MacPDFRemoteRequest) {
+    private func openLibraryAttachment(_ request: MacPDFRemoteRequest) {
         isPDFLibraryPresented = false
         dismissSearchPDFLibrary()
         remotePDFPane = isSplit ? .secondary : .primary

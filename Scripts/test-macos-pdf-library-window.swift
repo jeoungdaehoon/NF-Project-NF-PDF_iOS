@@ -1,18 +1,52 @@
 import AppKit
 import PDFKit
 import SwiftUI
+import WebKit
+
+private final class HTMLLibraryFixtureProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.url?.path == "/api/artifacts/files/html-auto-add-fixture"
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let url = request.url!
+        let heading = url.query?.contains("preview=1") == true ? "갱신된 HTML 문서" : "자동 추가 HTML 문서"
+        let data = Data("<meta charset=utf-8><h1>\(heading)</h1>".utf8)
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Disposition": "inline; filename=auto-add.html",
+        ])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
 
 @MainActor final class LibraryFixtureState: ObservableObject {
     @Published var isPresented = true
+    @Published var attachment: MacPDFRemoteRequest?
 }
 struct LibraryFixture: View {
     @ObservedObject var state: LibraryFixtureState
     let repository: MacPDFLocalStorageRepository
     let editorDirectory: URL
     var body: some View {
-        Color.clear.sheet(isPresented: $state.isPresented) {
-            MacPDFLibraryView(repository: repository, editorDirectory: editorDirectory, onSelectChart: { _ in preconditionFailure("Unexpected chart selection") })
-                .frame(minWidth: 820, minHeight: 620)
+        Color.clear.overlay {
+            if let request = state.attachment {
+                MacRemotePDFPreviewView(request: request, storesLocally: false, isContainerResizing: false,
+                    onClose: { state.attachment = nil }, repository: repository)
+            }
+        }
+        .sheet(isPresented: $state.isPresented) {
+            MacPDFLibraryView(repository: repository, editorDirectory: editorDirectory) { request in
+                state.isPresented = false
+                state.attachment = request
+            }
+            .frame(minWidth: 820, minHeight: 620)
         }
     }
 }
@@ -22,6 +56,8 @@ struct LibraryFixture: View {
 @main struct PDFLibraryWindowRegression {
     @MainActor static var rowIDs: [String] = []
     @MainActor static func main() throws {
+        URLProtocol.registerClass(HTMLLibraryFixtureProtocol.self)
+        defer { URLProtocol.unregisterClass(HTMLLibraryFixtureProtocol.self) }
         let app = NSApplication.shared; app.setActivationPolicy(.regular)
         app.finishLaunching(); app.activate(ignoringOtherApps: true)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("nf-library-regression-\(UUID().uuidString)")
@@ -32,12 +68,70 @@ struct LibraryFixture: View {
         let data = pdf.dataRepresentation()!
         let first = try repository.createDocument(data: data, fileName: "목록 테스트 A.pdf")
         let second = try repository.createDocument(data: data, fileName: "목록 테스트 B.pdf")
+        let html = Data("<meta charset=utf-8><h1>HTML 목록 미리보기</h1>".utf8)
+        let attachedURL = URL(string: MacPortalConfig.origin + "/api/artifacts/files/html-library-fixture")!
+        let attached = try repository.addHTML(data: html, fileName: "첨부.HTML", sourceURL: attachedURL, encodingName: "utf-8")
+        let repeated = try repository.addHTML(data: html, fileName: "첨부.HTML", sourceURL: attachedURL.appending(queryItems: [URLQueryItem(name: "preview", value: "1")]))
+        let imported = try repository.addHTML(data: html, fileName: "가져오기.htm")
+        let copied = try repository.duplicate(imported)
+        try repository.rename(copied, name: "변경한 이름")
+        try repository.moveToTrash(copied)
+        let documents = repository.documents()
+        guard attached.id == repeated.id, repeated.htmlEncodingName == "utf-8", imported.isHTML,
+              documents.contains(where: { $0.id == copied.id && $0.fileName == "변경한 이름.html" && $0.isDeleted }),
+              try Data(contentsOf: imported.localFileURL) == html else { throw NSError(domain: "LibraryHTMLRegression", code: 1) }
+        try repository.restore(copied)
+        try repository.permanentlyDelete(copied)
         rowIDs = repository.documents().map(\.id)
         let state = LibraryFixtureState()
         let window = MacPDFViewerWindowState.makeWindow(title: "목록 선택 회귀 테스트")
         let host = NSHostingView(rootView: LibraryFixture(state: state, repository: repository, editorDirectory: root.appendingPathComponent("edits")))
         window.contentView = host; window.makeKeyAndOrderFront(nil)
         pump(1)
+        try press("pdf.library.open.\(imported.id)")
+        pump(1)
+        guard state.attachment?.localDocument == imported, let webView = findView(host, type: WKWebView.self) else {
+            throw NSError(domain: "LibraryHTMLRegression", code: 2)
+        }
+        var heading: String?
+        let deadline = Date().addingTimeInterval(5)
+        while heading == nil && Date() < deadline {
+            webView.evaluateJavaScript("document.querySelector('h1')?.textContent ?? null") { value, _ in heading = value as? String }
+            pump(0.1)
+        }
+        guard heading == "HTML 목록 미리보기",
+              repository.documents().contains(where: { $0.id == imported.id && $0.lastOpenedAt != nil }) else {
+            throw NSError(domain: "LibraryHTMLRegression", code: 3)
+        }
+        print("PASS: imported HTML, attachment deduplication, file actions, and library-to-HTML preview")
+        let remoteURL = URL(string: MacPortalConfig.origin + "/api/artifacts/files/html-auto-add-fixture")!
+        state.attachment = MacPDFRemoteRequest(url: remoteURL, cookieHeader: nil)
+        let autoSaveDeadline = Date().addingTimeInterval(5)
+        while !repository.documents().contains(where: { $0.fileName == "auto-add.html" }) && Date() < autoSaveDeadline {
+            pump(0.1)
+        }
+        guard let autoSaved = repository.documents().first(where: { $0.fileName == "auto-add.html" }), autoSaved.isHTML,
+              try String(contentsOf: autoSaved.localFileURL, encoding: .utf8).contains("자동 추가 HTML 문서") else {
+            throw NSError(domain: "LibraryHTMLRegression", code: 4)
+        }
+        try repository.toggleFavorite(autoSaved)
+        let refreshedURL = remoteURL.appending(queryItems: [URLQueryItem(name: "preview", value: "1")])
+        state.attachment = MacPDFRemoteRequest(url: refreshedURL, cookieHeader: nil)
+        let refreshDeadline = Date().addingTimeInterval(5)
+        while try !String(contentsOf: autoSaved.localFileURL, encoding: .utf8).contains("갱신된 HTML 문서") && Date() < refreshDeadline {
+            pump(0.1)
+        }
+        let refreshed = repository.documents().filter { $0.fileName == autoSaved.fileName }
+        guard refreshed.count == 1, refreshed.first?.id == autoSaved.id, refreshed.first?.isFavorite == true,
+              try String(contentsOf: autoSaved.localFileURL, encoding: .utf8).contains("갱신된 HTML 문서") else {
+            throw NSError(domain: "LibraryHTMLRegression", code: 5)
+        }
+        print("PASS: remote HTML preview automatically saves and updates an existing item with local PDF storage disabled")
+        fflush(stdout)
+        rowIDs = repository.documents().map(\.id)
+        state.attachment = nil
+        state.isPresented = true
+        pump(0.6)
         for index in 0..<6 {
             let document = index.isMultiple(of: 2) ? first : second
             try press("pdf.library.open.\(document.id)")
@@ -92,16 +186,20 @@ struct LibraryFixture: View {
         let selector = NSSelectorFromString("accessibilityPerformPress")
         guard let control, control.responds(to: selector) else {
             // SwiftUI List on macOS 15 exposes rows without the button identifier.
-            // Dispatch an actual click to the fixture's visually verified row position.
+            // Dispatch a click using the native list row's current bounds.
             let id = identifier.replacingOccurrences(of: "pdf.library.open.", with: "")
             if identifier == "pdf.library.close", let sheet = NSApp.windows.first(where: { $0.isVisible && $0.sheetParent != nil }), let content = sheet.contentView {
-                click(CGPoint(x: 30, y: content.isFlipped ? 24 : content.bounds.height - 24), in: content, window: sheet)
+                click(CGPoint(x: 24, y: content.isFlipped ? 24 : content.bounds.height - 24), in: content, window: sheet)
                 return
             }
-            if let row = rowIDs.firstIndex(of: id), let sheet = NSApp.windows.first(where: { $0.isVisible && $0.sheetParent != nil }), let content = sheet.contentView {
-                let top = 132 + CGFloat(row) * 42
-                let point = CGPoint(x: 180, y: content.isFlipped ? top : content.bounds.height - top)
-                click(point, in: content, window: sheet); return
+            if let row = rowIDs.firstIndex(of: id),
+               let sheet = NSApp.windows.first(where: { $0.isVisible && $0.sheetParent != nil }),
+               let content = sheet.contentView, let list = findView(content, type: NSTableView.self),
+               row < list.numberOfRows {
+                list.scrollRowToVisible(row)
+                let bounds = list.rect(ofRow: row)
+                click(CGPoint(x: bounds.minX + 180, y: bounds.midY), in: list, window: sheet)
+                return
             }
             for window in NSApp.windows { print("WINDOW \(window.title), visible=\(window.isVisible), size=\(window.frame.size), sheet=\(window.sheetParent != nil)")
                 if let host = window.contentView, let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
@@ -124,7 +222,7 @@ struct LibraryFixture: View {
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = NSEvent.mouseEvent(with: type, location: content.convert(point, to: nil), modifierFlags: [], timestamp: Date.timeIntervalSinceReferenceDate,
                 windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 0.5)!
-            NSApp.postEvent(event, atStart: false)
+            window.sendEvent(event)
         }
         pump(0.1)
     }

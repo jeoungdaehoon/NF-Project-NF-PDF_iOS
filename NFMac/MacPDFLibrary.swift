@@ -62,7 +62,9 @@ struct MacLocalPDFDocument: Identifiable, Hashable {
     let deletedAt: Date?
     var folderID: String?
     var lastOpenedAt: Date?
+    var htmlEncodingName: String?
 
+    var isHTML: Bool { localFileURL.pathExtension == "html" }
     var isDeleted: Bool { deletedAt != nil }
 }
 
@@ -80,6 +82,8 @@ final class MacPDFLocalStorageRepository {
         var deletedAt: Date?
         var folderID: String?
         var lastOpenedAt: Date?
+        var isHTML: Bool?
+        var htmlEncodingName: String?
     }
     struct Folder: Codable, Identifiable { let id: String; var name: String; var parentID: String? }
 
@@ -171,6 +175,43 @@ final class MacPDFLocalStorageRepository {
         return localDocument(from: metadata)!
     }
 
+    @discardableResult
+    func addHTML(data: Data, fileName: String, sourceURL: URL? = nil, encodingName: String? = nil) throws -> MacLocalPDFDocument {
+        guard !data.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        let identifier: String
+        if let sourceURL {
+            var source = URLComponents(url: sourceURL, resolvingAgainstBaseURL: false)
+            source?.fragment = nil
+            if MacPortalConfig.isPortalURL(sourceURL), sourceURL.path.hasPrefix("/api/artifacts/files/") {
+                source?.query = nil
+            }
+            identifier = "html-" + SHA256.hash(data: Data((source?.string ?? sourceURL.absoluteString).utf8))
+                .map { String(format: "%02x", $0) }.joined()
+        } else {
+            identifier = UUID().uuidString.lowercased()
+        }
+        let existing = metadata(for: identifier)
+        let now = Date()
+        let metadata = Metadata(
+            id: identifier,
+            fileName: existing?.fileName ?? normalizedHTMLFileName(fileName),
+            sourceURLString: sourceURL?.absoluteString,
+            createdAt: existing?.createdAt ?? now,
+            modifiedAt: now,
+            isFavorite: existing?.isFavorite ?? false,
+            deletedAt: nil,
+            folderID: existing?.folderID,
+            lastOpenedAt: existing?.lastOpenedAt,
+            isHTML: true,
+            htmlEncodingName: encodingName ?? existing?.htmlEncodingName
+        )
+        try write(data: data, metadata: metadata)
+        guard let document = localDocument(from: metadata) else { throw CocoaError(.fileNoSuchFile) }
+        notifyChange()
+        return document
+    }
+
     func toggleFavorite(_ document: MacLocalPDFDocument) throws {
         guard var metadata = metadata(for: document.id) else { throw CocoaError(.fileNoSuchFile) }
         metadata.isFavorite.toggle()
@@ -195,24 +236,28 @@ final class MacPDFLocalStorageRepository {
     }
 
     func permanentlyDelete(_ document: MacLocalPDFDocument) throws {
-        for url in [pdfURL(for: document.id), metadataURL(for: document.id)]
+        let fileURL = documentURL(for: document.id, isHTML: document.isHTML)
+        for url in [fileURL, metadataURL(for: document.id)]
             where fileManager.fileExists(atPath: url.path) {
             try fileManager.removeItem(at: url)
         }
-        let digest = SHA256.hash(data: Data(document.id.utf8)).map { String(format: "%02x", $0) }.joined()
-        let edits = directoryURL.deletingLastPathComponent().appendingPathComponent("PDFEdits/mac-\(digest)", isDirectory: true)
-        if fileManager.fileExists(atPath: edits.path) { try fileManager.removeItem(at: edits) }
-        MacPDFGoogleDrive.unlink(document.id)
+        if !document.isHTML {
+            let digest = SHA256.hash(data: Data(document.id.utf8)).map { String(format: "%02x", $0) }.joined()
+            let edits = directoryURL.deletingLastPathComponent().appendingPathComponent("PDFEdits/mac-\(digest)", isDirectory: true)
+            if fileManager.fileExists(atPath: edits.path) { try fileManager.removeItem(at: edits) }
+            MacPDFGoogleDrive.unlink(document.id)
+        }
         notifyChange()
     }
 
     func updateData(_ document: MacLocalPDFDocument, data: Data) throws {
-        guard PDFDocument(data: data) != nil, var metadata = metadata(for: document.id) else { throw CocoaError(.fileReadCorruptFile) }
+        guard !document.isHTML, PDFDocument(data: data) != nil, var metadata = metadata(for: document.id) else { throw CocoaError(.fileReadCorruptFile) }
         metadata.modifiedAt = Date(); try write(data: data, metadata: metadata); notifyChange()
     }
     func rename(_ document: MacLocalPDFDocument, name: String) throws {
         guard var metadata = metadata(for: document.id) else { throw CocoaError(.fileNoSuchFile) }
-        metadata.fileName = normalizedPDFFileName(name); metadata.modifiedAt = Date(); try save(metadata); notifyChange()
+        metadata.fileName = document.isHTML ? normalizedHTMLFileName(name) : normalizedPDFFileName(name)
+        metadata.modifiedAt = Date(); try save(metadata); notifyChange()
     }
     func recordOpen(_ document: MacLocalPDFDocument) throws {
         guard var metadata = metadata(for: document.id) else { throw CocoaError(.fileNoSuchFile) }
@@ -220,7 +265,15 @@ final class MacPDFLocalStorageRepository {
     }
     @discardableResult
     func duplicate(_ document: MacLocalPDFDocument) throws -> MacLocalPDFDocument {
-        let copied = try createDocument(data: Data(contentsOf: document.localFileURL), fileName: "\((document.fileName as NSString).deletingPathExtension) 복제.pdf")
+        let data = try Data(contentsOf: document.localFileURL)
+        let name = "\((document.fileName as NSString).deletingPathExtension) 복제"
+        if document.isHTML {
+            let fileExtension = (document.fileName as NSString).pathExtension
+            let copied = try addHTML(data: data, fileName: "\(name).\(fileExtension)", encodingName: document.htmlEncodingName)
+            try move(copied, folderID: document.folderID)
+            return copied
+        }
+        let copied = try createDocument(data: data, fileName: "\(name).pdf")
         let editsRoot = directoryURL.deletingLastPathComponent().appendingPathComponent("PDFEdits", isDirectory: true)
         func path(_ id: String) -> URL { editsRoot.appendingPathComponent("mac-" + SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined(), isDirectory: true) }
         if fileManager.fileExists(atPath: path(document.id).path) { try fileManager.copyItem(at: path(document.id), to: path(copied.id)) }
@@ -247,7 +300,7 @@ final class MacPDFLocalStorageRepository {
     }
 
     private func write(data: Data, metadata: Metadata) throws {
-        try data.write(to: pdfURL(for: metadata.id), options: [.atomic])
+        try data.write(to: documentURL(for: metadata.id, isHTML: metadata.isHTML == true), options: [.atomic])
         try save(metadata)
     }
 
@@ -261,7 +314,7 @@ final class MacPDFLocalStorageRepository {
     }
 
     private func localDocument(from metadata: Metadata) -> MacLocalPDFDocument? {
-        let fileURL = pdfURL(for: metadata.id)
+        let fileURL = documentURL(for: metadata.id, isHTML: metadata.isHTML == true)
         guard fileManager.fileExists(atPath: fileURL.path) else { return nil }
         let size = (try? fileManager.attributesOfItem(atPath: fileURL.path)[.size] as? NSNumber)?.int64Value ?? 0
         return MacLocalPDFDocument(
@@ -273,12 +326,20 @@ final class MacPDFLocalStorageRepository {
             isFavorite: metadata.isFavorite,
             deletedAt: metadata.deletedAt,
             folderID: metadata.folderID,
-            lastOpenedAt: metadata.lastOpenedAt
+            lastOpenedAt: metadata.lastOpenedAt,
+            htmlEncodingName: metadata.htmlEncodingName
         )
     }
 
-    private func pdfURL(for identifier: String) -> URL {
-        directoryURL.appendingPathComponent(identifier).appendingPathExtension("pdf")
+    private func documentURL(for identifier: String, isHTML: Bool) -> URL {
+        directoryURL.appendingPathComponent(identifier).appendingPathExtension(isHTML ? "html" : "pdf")
+    }
+
+    private func normalizedHTMLFileName(_ value: String) -> String {
+        let name = value.components(separatedBy: CharacterSet(charactersIn: "/:\0").union(.newlines))
+            .joined(separator: "-").trimmingCharacters(in: .whitespaces)
+        let base = name.isEmpty ? "HTML 문서" : name
+        return MacHTMLPreviewView.fileExtensions.contains((base as NSString).pathExtension.lowercased()) ? base : "\(base).html"
     }
 
     private func metadataURL(for identifier: String) -> URL {
@@ -321,7 +382,7 @@ struct MacPDFLibraryView: View {
     var editorDirectory: URL?
     var onRequestClose: (() -> Void)?
     var onSelectDocument: ((MacLocalPDFDocument) -> Void)?
-    var onSelectChart: (MacPDFRemoteRequest) -> Void
+    var onSelectAttachment: (MacPDFRemoteRequest) -> Void
     @State private var charts: [MacNumbersChartFile.LibraryItem] = []
     @State private var chartLoadFailed = false
     @State private var chartRevision = 0
@@ -422,7 +483,7 @@ struct MacPDFLibraryView: View {
                 ContentUnavailableView(
                     section == .trash ? "휴지통이 비어 있습니다" : "표시할 파일이 없습니다",
                     systemImage: section == .trash ? "trash" : "doc.richtext",
-                    description: Text("PDF 가져오기를 누르거나 포털의 PDF 파일을 열어 저장할 수 있습니다.")
+                    description: Text("가져오기를 눌러 PDF나 HTML 문서를 추가할 수 있습니다.")
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -461,14 +522,19 @@ struct MacPDFLibraryView: View {
         }
         .fileImporter(
             isPresented: $isImporterPresented,
-            allowedContentTypes: [.pdf, .image],
+            allowedContentTypes: [.pdf, .image] + MacHTMLPreviewView.fileExtensions.compactMap { UTType(filenameExtension: $0) },
             allowsMultipleSelection: true
         ) { result in
+            defer { reload() }
             do {
                 for url in try result.get() {
                     let accessing = url.startAccessingSecurityScopedResource()
                     defer { if accessing { url.stopAccessingSecurityScopedResource() } }
                     let source = try Data(contentsOf: url, options: [.mappedIfSafe])
+                    if MacHTMLPreviewView.matches(fileName: url.lastPathComponent, sourceURL: url, mimeType: "") {
+                        _ = try repository.addHTML(data: source, fileName: url.lastPathComponent)
+                        continue
+                    }
                     let data: Data
                     if PDFDocument(data: source) != nil { data = source }
                     else if let image = NSImage(data: source), let page = PDFPage(image: image) { let pdf = PDFDocument(); pdf.insert(page, at: 0); guard let rendered = pdf.dataRepresentation() else { throw CocoaError(.fileReadCorruptFile) }; data = rendered }
@@ -478,9 +544,8 @@ struct MacPDFLibraryView: View {
                         fileName: url.lastPathComponent
                     )
                 }
-                reload()
             } catch {
-                errorMessage = "PDF 파일을 가져오지 못했습니다."
+                errorMessage = "파일을 가져오지 못했습니다."
             }
         }
         .onDisappear { documentWindow.close() }
@@ -516,7 +581,7 @@ struct MacPDFLibraryView: View {
                 errorMessage = "포털에 로그인한 뒤 다시 시도해 주세요."
                 return
             }
-            onSelectChart(MacPDFRemoteRequest(url: source, cookieHeader: cookie))
+            onSelectAttachment(MacPDFRemoteRequest(url: source, cookieHeader: cookie))
         }
     }
 
@@ -525,8 +590,11 @@ struct MacPDFLibraryView: View {
             openDocument(document)
         } label: {
             HStack(spacing: 12) {
-                MacPDFLibraryThumbnail(fileURL: document.localFileURL, modifiedAt: document.modifiedAt)
-                    .frame(width: 36, height: 48)
+                Group {
+                    if document.isHTML { Image(systemName: "doc.text") }
+                    else { MacPDFLibraryThumbnail(fileURL: document.localFileURL, modifiedAt: document.modifiedAt) }
+                }
+                .frame(width: 36, height: 48)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(document.fileName).font(.system(size: 14, weight: .semibold)).lineLimit(2)
                     Text("\(document.modifiedAt.formatted(date: .abbreviated, time: .shortened)) · \(ByteCountFormatter.string(fromByteCount: document.fileSize, countStyle: .file))")
@@ -545,7 +613,7 @@ struct MacPDFLibraryView: View {
                 Button("복원") { perform { try repository.restore(document) } }
                 Button("영구 삭제", role: .destructive) { deletion = document }
             } else {
-                Button("이름 변경") { if let name = prompt("PDF 이름 변경", initial: document.fileName) { perform { try repository.rename(document, name: name) } } }
+                Button("이름 변경") { if let name = prompt("파일 이름 변경", initial: document.fileName) { perform { try repository.rename(document, name: name) } } }
                 Button("복제") { perform { _ = try repository.duplicate(document) } }
                 Menu("폴더로 이동") {
                     Button("최상위") { perform { try repository.move(document, folderID: nil) } }
@@ -579,8 +647,13 @@ struct MacPDFLibraryView: View {
 
     private func reload() { documents = repository.documents(); folders = repository.folders() }
     private func openDocument(_ document: MacLocalPDFDocument) {
-        if let onSelectDocument { onSelectDocument(document) }
-        else { documentWindow.open(document, repository: repository, editorDirectory: editorDirectory) }
+        if document.isHTML {
+            onSelectAttachment(MacPDFRemoteRequest(url: document.localFileURL, cookieHeader: nil, localDocument: document))
+        } else if let onSelectDocument {
+            onSelectDocument(document)
+        } else {
+            documentWindow.open(document, repository: repository, editorDirectory: editorDirectory)
+        }
     }
     private func prompt(_ title: String, initial: String) -> String? {
         let alert = NSAlert(); alert.messageText = title; alert.addButton(withTitle: "확인"); alert.addButton(withTitle: "취소")
@@ -601,15 +674,26 @@ struct MacPDFLibraryView: View {
         } catch { errorMessage = error.localizedDescription }
     }
     private func importLink() {
-        guard let value = prompt("PDF 다운로드 URL", initial: "https://"), let url = URL(string: value), url.scheme == "https", url.host != nil else { return }
+        guard let value = prompt("문서 다운로드 URL", initial: "https://"), let url = URL(string: value), url.scheme == "https", url.host != nil else { return }
         Task {
             do {
                 var request = URLRequest(url: url)
                 if MacPortalConfig.isPortalURL(url), let cookie = await MacPDFGoogleDrive.cookieHeader(for: url) { request.setValue(cookie, forHTTPHeaderField: "Cookie") }
                 let (data, response) = try await URLSession.shared.data(for: request)
                 guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw URLError(.badServerResponse) }
-                openDocument(try repository.createDocument(data: data, fileName: response.suggestedFilename ?? "다운로드.pdf", sourceURL: url)); reload()
-            } catch { errorMessage = "PDF 다운로드 실패: \(error.localizedDescription)" }
+                let name = response.suggestedFilename ?? url.lastPathComponent
+                if PDFDocument(data: data) != nil {
+                    openDocument(try repository.createDocument(data: data, fileName: name, sourceURL: url))
+                } else if MacHTMLPreviewView.matches(fileName: name, sourceURL: url, mimeType: response.mimeType ?? "") {
+                    if MacPortalConfig.isPortalURL(url), url.path.hasPrefix("/api/artifacts/files/"), response.url?.path != url.path {
+                        throw URLError(.userAuthenticationRequired)
+                    }
+                    _ = try repository.addHTML(data: data, fileName: name, sourceURL: url, encodingName: response.textEncodingName)
+                } else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                reload()
+            } catch { errorMessage = "문서 다운로드 실패: \(error.localizedDescription)" }
         }
     }
 
@@ -618,7 +702,7 @@ struct MacPDFLibraryView: View {
             try operation()
             reload()
         } catch {
-            errorMessage = "PDF 문서 정보를 변경하지 못했습니다."
+            errorMessage = "파일 정보를 변경하지 못했습니다."
         }
     }
 }
@@ -672,7 +756,7 @@ struct MacPDFDocumentView: View {
                 else { ProgressView("PDF를 불러오는 중…") }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .task(id: document.id) { didLoadPDF = false; pdf = PDFDocument(url: document.localFileURL); if pdf != nil { try? repository.recordOpen(document) }; didLoadPDF = true; history = repository.documents().filter { !$0.isDeleted && $0.lastOpenedAt != nil }.sorted { ($0.lastOpenedAt ?? .distantPast) > ($1.lastOpenedAt ?? .distantPast) } }
+        .task(id: document.id) { didLoadPDF = false; pdf = PDFDocument(url: document.localFileURL); if pdf != nil { try? repository.recordOpen(document) }; didLoadPDF = true; history = repository.documents().filter { !$0.isHTML && !$0.isDeleted && $0.lastOpenedAt != nil }.sorted { ($0.lastOpenedAt ?? .distantPast) > ($1.lastOpenedAt ?? .distantPast) } }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
         .ignoresSafeArea(.container, edges: .top)
@@ -729,7 +813,7 @@ struct MacRemotePDFPreviewView: View {
     @State private var saveDetailEdits: (() async -> Bool)?
     @State private var isReturningToDetail = false
 
-    private enum MoreMenuAction { case sharePDF, openOriginal, saveOriginal, fullscreen }
+    private enum MoreMenuAction { case sharePDF, openOriginal, saveOriginal, addHTMLToLibrary, fullscreen }
     private var isDetailPDF: Bool {
         DetailPDFWorkspace.matches(request.url, origin: URL(string: MacPortalConfig.origin)!)
     }
@@ -765,9 +849,14 @@ struct MacRemotePDFPreviewView: View {
                     Label(request.localDocument == nil ? "Mac 복사본 보관됨" : "Mac에 저장됨", systemImage: "checkmark.circle.fill")
                         .font(.caption)
                         .foregroundStyle(.green)
-                        .help(request.localDocument == nil
+                        .help(request.localDocument == nil && !isHTML
                             ? "Mac에 보관된 복사본입니다. 서버 반영 여부는 편집기의 저장 상태에서 확인하세요."
-                            : "PDF 문서함에 보관된 파일입니다.")
+                            : "이 Mac의 파일 리스트에 보관된 파일입니다.")
+                } else if isHTML && request.localDocument == nil {
+                    Label("파일 리스트 저장 실패", systemImage: "exclamationmark.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .help("더보기에서 다시 시도할 수 있습니다.")
                 }
                 if numbersWorkbook != nil {
                     MacPDFActionButton(title: "", symbol: "magnifyingglass", identifier: "numbers.find", accessibilityTitle: "Numbers 문구 검색 ⌘F") {
@@ -846,6 +935,13 @@ struct MacRemotePDFPreviewView: View {
                                 isMoreMenuPresented = false
                                 markdownPreviewController.isReady = false
                                 interactiveHTML.toggle()
+                            }
+                            if request.localDocument == nil && !didStoreLocally {
+                                MacAttachmentMenuRow(title: "파일 리스트 저장 다시 시도", systemImage: "arrow.clockwise", isEnabled: attachmentData != nil) {
+                                    pendingMoreMenuAction = .addHTMLToLibrary
+                                    isMoreMenuPresented = false
+                                }
+                                .accessibilityIdentifier("attachment.viewer.html.addToLibrary")
                             }
                         }
                         if showsDocumentPreview {
@@ -1180,7 +1276,18 @@ struct MacRemotePDFPreviewView: View {
         case .sharePDF: markdownPreviewController.sharePDF(fileName: title)
         case .openOriginal: openInDefaultApplication()
         case .saveOriginal: saveAttachment()
+        case .addHTMLToLibrary: addHTMLToLibrary(reportFailure: true)
         case .fullscreen: onToggleFullscreen?()
+        }
+    }
+
+    private func addHTMLToLibrary(reportFailure: Bool = false) {
+        guard let attachmentData else { return }
+        do {
+            try repository.addHTML(data: attachmentData, fileName: title, sourceURL: request.url, encodingName: htmlEncodingName)
+            didStoreLocally = true
+        } catch {
+            if reportFailure { Self.showFileError("파일 리스트에 추가하지 못했습니다.", error: error) }
         }
     }
 
@@ -1215,11 +1322,17 @@ struct MacRemotePDFPreviewView: View {
             if let local = request.localDocument {
                 title = local.fileName
                 let data = try Data(contentsOf: local.localFileURL, options: .mappedIfSafe)
-                guard let document = PDFDocument(data: data), document.pageCount > 0 else { throw CocoaError(.fileReadCorruptFile) }
                 try Task.checkCancellation()
-                storedPDF = local
+                if local.isHTML {
+                    htmlEncodingName = local.htmlEncodingName
+                    isHTML = true
+                    didStoreLocally = true
+                } else {
+                    guard let document = PDFDocument(data: data), document.pageCount > 0 else { throw CocoaError(.fileReadCorruptFile) }
+                    storedPDF = local
+                    pdfDocument = document
+                }
                 attachmentData = data
-                pdfDocument = document
                 try? repository.recordOpen(local)
                 return
             }
@@ -1277,6 +1390,7 @@ struct MacRemotePDFPreviewView: View {
                 }
                 htmlEncodingName = response.textEncodingName
                 isHTML = true
+                addHTMLToLibrary()
             } else if mimeType.hasPrefix("image/") || NSImage(data: data) != nil {
                 image = NSImage(data: data)
             } else if isMarkdown {
