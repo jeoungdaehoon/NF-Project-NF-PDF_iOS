@@ -202,7 +202,9 @@ final class MacPortalBrowserModel: ObservableObject {
         if let data = defaults.data(forKey: "nf.mac.portal.pages.\(identifier).v2"),
            let stored = try? JSONDecoder().decode([MacPortalPage].self, from: data) {
             pages = Self.sanitizedPages(stored)
-            if let first = pages.first {
+            // The primary pane resolves the account start screen on each launch.
+            // Keep its saved tabs available and restore the secondary pane independently.
+            if identifier != "primary", initialURL == nil, let first = pages.first {
                 self.initialURL = first.url
                 activePageID = first.id
             }
