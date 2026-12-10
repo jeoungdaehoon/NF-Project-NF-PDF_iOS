@@ -25,10 +25,17 @@ final class PortalPDFLibrarySearch: NSObject, WKScriptMessageHandlerWithReply {
         return url.lastPathComponent
     }
 
+    func accepts(_ frame: WKFrameInfo, in webView: WKWebView?) -> Bool {
+        let security = frame.securityOrigin
+        guard let top = webView?.url, isPortalURL(top),
+              let source = frame.request.url, isPortalURL(source) else { return false }
+        return security.protocol == "https" && security.host == origin.host &&
+            (security.port == 0 || security.port == 443)
+    }
+
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
-        guard message.frameInfo.isMainFrame, let frameURL = message.frameInfo.request.url,
-              let currentURL = message.webView?.url, isPortalURL(frameURL), isPortalURL(currentURL) else {
+        guard accepts(message.frameInfo, in: message.webView) else {
             replyHandler([], nil)
             return
         }
@@ -51,7 +58,9 @@ final class PortalPDFLibrarySearch: NSObject, WKScriptMessageHandlerWithReply {
         }
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let matches = documents().lazy.filter { term.isEmpty || $0.title.localizedCaseInsensitiveContains(term) }
-        replyHandler(matches.prefix(12).map { ["id": $0.id, "title": $0.title] }, nil)
+        // WebKit cannot serialize Swift lazy collections across the reply bridge.
+        let rows: [[String: String]] = matches.prefix(12).map { ["id": $0.id, "title": $0.title] }
+        replyHandler(rows, nil)
     }
 }
 

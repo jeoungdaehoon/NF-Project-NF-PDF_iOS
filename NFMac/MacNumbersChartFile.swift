@@ -185,3 +185,37 @@ private extension MacNumbersContents {
         MacNumbersChartFile.failure("최대 30개 시트, 시트당 500행·50열, 전체 10,000셀까지 불러올 수 있습니다.")
     }
 }
+
+
+@MainActor
+final class MacChartLibraryNavigation: NSObject, WKNavigationDelegate {
+    let search = PortalPDFLibrarySearch(origin: MacPortalConfig.origin) {
+        MacPDFLocalStorageRepository().documents().filter { !$0.isDeleted }.map { ($0.id, $0.fileName) }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = action.request.url, let id = search.localID(url) else {
+            decisionHandler(.allow)
+            return
+        }
+        decisionHandler(.cancel)
+        guard search.accepts(action.sourceFrame, in: webView), let parent = webView.window else { return }
+        guard let file = MacPDFLocalStorageRepository().documents().first(where: { !$0.isDeleted && $0.id == id }) else {
+            let alert = NSAlert()
+            alert.messageText = "이 기기에서 연결된 문서를 찾을 수 없습니다."
+            alert.beginSheetModal(for: parent)
+            return
+        }
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 840, height: 640),
+                             styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        sheet.title = file.fileName
+        let request = MacPDFRemoteRequest(url: file.localFileURL, cookieHeader: nil, localDocument: file)
+        sheet.contentView = NSHostingView(rootView: MacRemotePDFPreviewView(
+            request: request, storesLocally: false, isContainerResizing: false,
+            onClose: { [weak sheet] in
+                if let sheet { sheet.sheetParent?.endSheet(sheet) }
+            }))
+        parent.beginSheet(sheet)
+    }
+}

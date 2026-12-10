@@ -11,6 +11,9 @@ import AppKit
 final class PortalChartWebSession: ObservableObject {
     private(set) var webView: WKWebView?
     private var requestedURL: URL?
+    #if os(macOS)
+    private let library = MacChartLibraryNavigation()
+    #endif
 
     func view(for url: URL) -> WKWebView {
         if let webView, requestedURL == url { return webView }
@@ -22,6 +25,10 @@ final class PortalChartWebSession: ObservableObject {
             )
         }
         let view = WKWebView(frame: .zero, configuration: configuration)
+        #if os(macOS)
+        configuration.userContentController.addScriptMessageHandler(library.search, contentWorld: .page, name: PortalPDFLibrarySearch.bridgeName)
+        view.navigationDelegate = library
+        #endif
         requestedURL = url
         webView = view
         view.load(URLRequest(url: url))

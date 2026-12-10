@@ -376,8 +376,7 @@ struct MacPortalWebView: NSViewRepresentable {
             }
             let noteLibraryLink = PDFNoteWorkspaceState.libraryInvocation(url)
             if let documentID = noteLibraryLink?.id ?? pdfLibrarySearch.localID(url),
-               navigationAction.sourceFrame.isMainFrame,
-               let source = navigationAction.sourceFrame.request.url, pdfLibrarySearch.isPortalURL(source) {
+               pdfLibrarySearch.accepts(navigationAction.sourceFrame, in: webView) {
                 if let local = MacPDFLocalStorageRepository().documents().first(where: { $0.id == documentID && !$0.isDeleted }) {
                     model.onPreviewPDFAttachment?(MacPDFRemoteRequest(
                         url: local.localFileURL, cookieHeader: nil, localDocument: local, initialFreeNote: noteLibraryLink?.note
