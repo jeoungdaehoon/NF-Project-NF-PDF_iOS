@@ -144,6 +144,7 @@ final class MacAuthenticationModel: NSObject, ObservableObject, ASWebAuthenticat
     }
 
     func logout() {
+        LocalChecks.shared.clear()
         let dataTypes = WKWebsiteDataStore.allWebsiteDataTypes()
         WKWebsiteDataStore.default().removeData(ofTypes: dataTypes, modifiedSince: .distantPast) { }
         defaults.removeObject(forKey: Self.sessionKey)

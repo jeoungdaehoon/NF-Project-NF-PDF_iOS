@@ -20,6 +20,7 @@ struct NFApp: App {
     @StateObject private var portalThemeController = PortalAppThemeController()
 
     init() {
+        LocalChecks.shared.install()
         /// 시스템 Launch Screen에서 첫 SwiftUI 프레임으로 전환될 때 흰 Window 배경이 노출되지 않도록
         /// Intro와 동일한 NF 기본 배경색을 앱 Window 기본값으로 사용합니다.
         UIWindow.appearance().backgroundColor = UIColor(NFColor.background)

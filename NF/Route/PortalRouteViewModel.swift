@@ -202,6 +202,7 @@ final class PortalRouteViewModel: ObservableObject {
      - Date: 2026.07.29
      */
     func onPortalLogout() {
+        LocalChecks.shared.clear()
         /// WebView Cookie와 LocalStorage를 정리해 로그아웃 후 세션이 복원되지 않게 합니다.
         Task {
             await authSessionRepository.clearWebViewSession()
@@ -221,6 +222,7 @@ final class PortalRouteViewModel: ObservableObject {
 
     /** 서버가 삭제·중지·누락 계정으로 판정한 경우 남아 있는 WebView 인증 정보를 폐기합니다. */
     func onPortalAccountAccessIssue() {
+        LocalChecks.shared.clear()
         Task {
             await authSessionRepository.clearWebViewSession()
             autoLoginPreferenceRepository.clearPortalSession()
@@ -238,6 +240,7 @@ final class PortalRouteViewModel: ObservableObject {
 
     /** 웹에서 계정 삭제가 완료된 뒤 앱 로컬 정보와 인증 세션을 삭제하고 로그인 화면으로 이동합니다. */
     func onAccountDeleted() {
+        LocalChecks.shared.clear()
         Task {
             await authSessionRepository.clearWebViewSession()
             try? pdfLocalStorageRepository.removeAllLocalData()

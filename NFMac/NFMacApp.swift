@@ -4,6 +4,8 @@ import SwiftUI
 struct NFMacApp: App {
     @StateObject private var preferences = MacPortalPreferences()
 
+    init() { LocalChecks.shared.install() }
+
     var body: some Scene {
         WindowGroup("노트프리") {
             MacPortalRootView()

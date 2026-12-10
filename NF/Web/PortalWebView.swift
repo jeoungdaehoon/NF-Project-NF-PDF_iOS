@@ -427,6 +427,7 @@ private struct PortalWebViewContent: UIViewRepresentable {
 #endif
         userContentController.add(context.coordinator, name: Coordinator.googleLoginBridgeName)
         userContentController.add(context.coordinator, name: Coordinator.logoutBridgeName)
+        userContentController.add(context.coordinator, name: "NFChecks")
         userContentController.add(context.coordinator, name: Coordinator.accountDeletionBridgeName)
         userContentController.add(context.coordinator, name: Coordinator.autoLoginBridgeName)
         userContentController.add(context.coordinator, name: Coordinator.pdfLocalStorageBridgeName)
@@ -551,6 +552,7 @@ private struct PortalWebViewContent: UIViewRepresentable {
         /// ScriptMessageHandler 순환 참조를 막기 위해 Bridge를 제거합니다.
         webView.configuration.userContentController.removeScriptMessageHandler(forName: Coordinator.googleLoginBridgeName)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: Coordinator.logoutBridgeName)
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "NFChecks")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: Coordinator.accountDeletionBridgeName)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: Coordinator.autoLoginBridgeName)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: Coordinator.pdfLocalStorageBridgeName)
@@ -1312,6 +1314,12 @@ extension PortalWebViewContent {
             - message: JavaScript에서 전달한 ScriptMessage 입니다.
          */
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == "NFChecks" {
+                let origin = message.frameInfo.securityOrigin
+                guard origin.protocol == "https", origin.host == PortalConfig.portalHost, [0,443].contains(origin.port) else { return }
+                LocalChecks.shared.receive(message)
+                return
+            }
             if message.name == "NFMeeting" {
                 guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url, url.scheme == "https", PortalConfig.isPortalURL(url), let input = message.body as? [String: Any], let webView = message.webView else { return }
                 Task { @MainActor in await PortalMeeting.shared.handle(input, webView: webView) }

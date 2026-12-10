@@ -143,6 +143,7 @@ struct MacPortalWebView: NSViewRepresentable {
         controller.add(context.coordinator, name: "NFMeeting")
         controller.add(context.coordinator, name: "NFPortalMacNavigation")
         controller.add(context.coordinator, name: "NFPortalIOSGoogleLogin")
+        controller.add(context.coordinator, name: "NFChecks")
         controller.add(context.coordinator, name: "NFPortalIOSLogout")
         controller.add(context.coordinator, name: "NFPortalIOSPDFLocalStorage")
         controller.add(context.coordinator, name: "NFPortalIOSPDFDocuments")
@@ -246,7 +247,7 @@ struct MacPortalWebView: NSViewRepresentable {
             "NFMeeting",
             "NFPortalMacNavigation",
             "NFPortalIOSGoogleLogin",
-            "NFPortalIOSLogout",
+            "NFChecks", "NFPortalIOSLogout",
             "NFPortalIOSPDFLocalStorage",
             "NFPortalIOSPDFDocuments",
             "NFPortalMacPageZoom",
@@ -819,6 +820,9 @@ struct MacPortalWebView: NSViewRepresentable {
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             switch message.name {
+            case "NFChecks":
+                guard let url = message.frameInfo.request.url, url.scheme == "https", MacPortalConfig.isPortalURL(url), (url.port ?? 443) == 443 else { return }
+                LocalChecks.shared.receive(message)
             case "NFMeeting":
                 guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url, url.scheme == "https", MacPortalConfig.isPortalURL(url), let input = message.body as? [String: Any], let webView = message.webView else { return }
                 if #available(macOS 15.0, *) { Task { @MainActor in await PortalMeeting.shared.handle(input, webView: webView) } }
