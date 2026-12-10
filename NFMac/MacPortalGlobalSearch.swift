@@ -128,6 +128,7 @@ struct MacPortalGlobalSearch: View {
     let webView: WKWebView?
     let repository: MacPDFLocalStorageRepository
     var includesLibrary: Bool
+    let fallbackPalette: MacPortalSearchPalette
     @Binding var query: String
     let onOpen: (MacPortalSearchResult) async throws -> Void
     let onClose: () -> Void
@@ -140,6 +141,9 @@ struct MacPortalGlobalSearch: View {
     @State private var busy = false
     @State private var loadError = ""
     @State private var openError = ""
+    @State private var loadedPalette: MacPortalSearchPalette?
+
+    private var palette: MacPortalSearchPalette { loadedPalette ?? fallbackPalette }
 
     private var term: String { normalizedPortalSearchQuery(query) }
     private var exact: MacPortalSearchPage? { history.last { $0.query == term }?.page }
@@ -181,10 +185,10 @@ struct MacPortalGlobalSearch: View {
         let count = items.count + recent.count
         let active = min(selection, max(0, count - 1))
         ZStack {
-            Color.black.opacity(0.36).contentShape(Rectangle()).onTapGesture { if !busy { onClose() } }
+            Color.black.opacity(0.4).contentShape(Rectangle()).onTapGesture { if !busy { onClose() } }
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    Image(systemName: "magnifyingglass").foregroundStyle(Color(nsColor: palette.muted))
                     searchField(active: active, count: count) {
                         if items.indices.contains(active) { choose(items[active]) }
                         else if recent.indices.contains(active) { searchAgain(recent[active]) }
@@ -193,11 +197,11 @@ struct MacPortalGlobalSearch: View {
                         Button { searchAgain("") } label: { Image(systemName: "xmark").frame(width: 26, height: 26) }
                             .buttonStyle(.plain).accessibilityLabel("검색어 지우기").disabled(busy)
                     }
-                    MacNoteFreeMark(foreground: .primary)
+                    MacNoteFreeMark(foreground: Color(nsColor: palette.foreground))
                         .frame(width: 16, height: 16)
                         .accessibilityHidden(true)
                 }.padding(14)
-                Divider()
+                Rectangle().fill(Color(nsColor: palette.border)).frame(height: 1)
                 if !recent.isEmpty {
                     recentList(recent, active: active)
                 } else if !items.isEmpty {
@@ -211,14 +215,14 @@ struct MacPortalGlobalSearch: View {
                                             VStack(alignment: .leading, spacing: 2) {
                                                 Text(item.title).lineLimit(1)
                                                 if let context = item.parentTitle, !context.isEmpty {
-                                                    Text(context).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                                    Text(context).font(.caption).foregroundStyle(Color(nsColor: palette.muted)).lineLimit(1)
                                                 }
                                             }
                                             Spacer()
-                                            Text(item.label).font(.caption).foregroundStyle(.secondary)
+                                            Text(item.label).font(.caption).foregroundStyle(Color(nsColor: palette.muted))
                                         }
                                         .padding(.horizontal, 10).frame(minHeight: 36)
-                                        .background(index == active ? Color.primary.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                                        .background(index == active ? Color(nsColor: palette.selection) : .clear, in: RoundedRectangle(cornerRadius: 6))
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain).disabled(busy).id(item.id)
@@ -231,11 +235,17 @@ struct MacPortalGlobalSearch: View {
                 }
                 if recent.isEmpty && (!openError.isEmpty || !loadError.isEmpty || term.isEmpty || !ready || items.isEmpty) {
                     Text(!openError.isEmpty ? openError : !loadError.isEmpty ? loadError : term.isEmpty ? "검색어를 입력하세요." : !ready ? (items.isEmpty ? "검색 중…" : "추가 결과 검색 중…") : "검색 결과가 없습니다.")
-                        .font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                        .font(.callout).foregroundStyle(Color(nsColor: palette.muted)).frame(maxWidth: .infinity, alignment: .leading).padding(12)
                 }
             }
             .frame(maxWidth: 640)
-            .background(MacPDFPanelSurface(radius: 12)).shadow(radius: 20, y: 10)
+            .foregroundStyle(Color(nsColor: palette.foreground))
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 12)
+                shape.fill(Color(nsColor: palette.surface))
+                    .overlay(shape.strokeBorder(Color(nsColor: palette.border), lineWidth: 1))
+            }
+            .shadow(radius: 20, y: 10)
             .padding(24)
             .accessibilityIdentifier("workspace.globalSearch")
         }
@@ -250,6 +260,14 @@ struct MacPortalGlobalSearch: View {
         .onChange(of: query) { _, _ in selection = 0; openError = ""; loadError = "" }
         .onExitCommand { if !busy { onClose() } }
         .task(id: term) { await lookup(term) }
+        .task(id: webView.map(ObjectIdentifier.init)) {
+            loadedPalette = nil
+            guard let webView, let url = webView.url, url.scheme == "https", MacPortalConfig.isPortalURL(url) else { return }
+            if let result = try? await MacPortalSearchPalette.read(in: webView, fallback: fallbackPalette),
+               !Task.isCancelled, webView.url == url {
+                loadedPalette = result
+            }
+        }
     }
 
     private func searchField(active: Int, count: Int, onSubmit: @escaping () -> Void) -> some View {
@@ -272,7 +290,7 @@ struct MacPortalGlobalSearch: View {
                             }
                             .font(.system(size: 12))
                             .padding(.leading, 8).padding(.trailing, 2)
-                            .background(Color.primary.opacity(0.10), in: Capsule())
+                            .background(Color(nsColor: palette.selection), in: Capsule())
                             .help(phrase)
                         }
                     }
@@ -284,6 +302,8 @@ struct MacPortalGlobalSearch: View {
                 value: input.draft,
                 placeholder: input.phrases.isEmpty ? "문서, 상세 제목, 달력 일정, 메뉴, PDF 검색" : "검색어 추가",
                 focusRequest: focusRequest,
+                textColor: palette.foreground,
+                placeholderColor: palette.muted,
                 onEdit: updateSearchDraft,
                 onConfirm: { phrase in
                     query = joinPortalSearchDraft(distinctPortalSearchPhrases(portalSearchDraft(query).phrases + [phrase]), "")
@@ -319,17 +339,17 @@ struct MacPortalGlobalSearch: View {
 
     private func recentList(_ queries: [String], active: Int) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("최근 검색어").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.vertical, 4)
+            Text("최근 검색어").font(.caption).foregroundStyle(Color(nsColor: palette.muted)).padding(.horizontal, 10).padding(.vertical, 4)
             ForEach(Array(queries.enumerated()), id: \.element) { index, term in
                 Button { searchAgain(term) } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: "clock").frame(width: 17).foregroundStyle(.secondary)
+                        Image(systemName: "clock").frame(width: 17).foregroundStyle(Color(nsColor: palette.muted))
                         let input = portalSearchDraft(term)
                         Text((input.phrases + [input.draft]).filter { !$0.isEmpty }.joined(separator: ", ")).lineLimit(1)
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 10).frame(minHeight: 36)
-                    .background(index == active ? Color.primary.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                    .background(index == active ? Color(nsColor: palette.selection) : .clear, in: RoundedRectangle(cornerRadius: 6))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).disabled(busy)
@@ -396,6 +416,8 @@ private struct MacPortalSearchInput: NSViewRepresentable {
     let value: String
     let placeholder: String
     let focusRequest: Int
+    let textColor: NSColor
+    let placeholderColor: NSColor
     let onEdit: (String) -> String
     let onConfirm: (String) -> Void
     let onSubmit: () -> Void
@@ -419,8 +441,14 @@ private struct MacPortalSearchInput: NSViewRepresentable {
     func updateNSView(_ field: NSTextField, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
-        field.placeholderString = placeholder
+        let hint = NSAttributedString(string: placeholder, attributes: [.foregroundColor: placeholderColor])
+        if field.placeholderAttributedString != hint { field.placeholderAttributedString = hint }
         let editor = field.currentEditor() as? NSTextView
+        if editor?.hasMarkedText() != true {
+            if field.textColor != textColor { field.textColor = textColor }
+            if let editor, editor.textColor != textColor { editor.textColor = textColor }
+        }
+        editor?.insertionPointColor = textColor
         if editor?.hasMarkedText() != true, (editor?.string ?? field.stringValue) != value {
             coordinator.consumed = nil
             coordinator.replaceDraft(in: field, with: value)
@@ -449,6 +477,7 @@ private struct MacPortalSearchInput: NSViewRepresentable {
 
         func controlTextDidBeginEditing(_ notification: Notification) {
             guard let field = notification.object as? NSTextField, let editor = field.currentEditor() as? NSTextView else { return }
+            editor.insertionPointColor = parent.textColor
             editor.isAutomaticTextReplacementEnabled = false
             editor.isAutomaticSpellingCorrectionEnabled = false
         }

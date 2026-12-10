@@ -500,8 +500,12 @@ private struct MacPortalWorkspace: View {
         }
         .overlay {
             if let pane = globalSearchPane {
-                MacPortalGlobalSearch(webView: (pane == .secondary ? secondary : primary).webView,
+                let model = pane == .secondary ? secondary : primary
+                MacPortalGlobalSearch(webView: model.webView,
                     repository: MacPDFLocalStorageRepository(), includesLibrary: true,
+                    fallbackPalette: MacPortalSearchPalette(
+                        background: NSColor(model.themeBackground), foreground: NSColor(model.themeForeground)
+                    ),
                     query: $globalSearchQuery,
                     onOpen: { try await openGlobalSearchResult($0, source: pane) },
                     onClose: { globalSearchPane = nil })
