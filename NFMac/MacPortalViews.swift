@@ -345,6 +345,7 @@ private struct MacPortalWorkspace: View {
                 onSidebarNavigate: navigateFromSharedSidebar
             )
             .frame(minWidth: 480)
+            .background { if isSplit && !shieldsWorkspace { MacWorkspaceDivider() } }
             .background(MacPortalTabDropRegion(transfer: tabTransfer, pane: primary.identifier))
             .overlay { if tabTransfer.targetPane == primary.identifier { MacPortalTabDropHighlight() } }
             .background {
