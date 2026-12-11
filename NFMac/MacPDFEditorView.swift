@@ -68,6 +68,13 @@ struct MacPDFEditorView: View {
                     ZStack(alignment: .bottom) {
                         MacPDFCanvas(state: state, isContainerResizing: isContainerResizing, onExitPaneExpansion: onExitPaneExpansion, freeNotes: freeNotes, liveSurface: liveSurface)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .overlay(alignment: .bottomTrailing) {
+                                if let liveSurface {
+                                    MacPDFLiveZoomLabel(percent: liveSurface.zoomPercent)
+                                        .padding(.trailing, 12)
+                                        .padding(.bottom, liveZoomBottomInset)
+                                }
+                            }
                         if !state.presentation {
                             MacPDFMovableToolbar(state: state, viewport: geometry.size) { handle, size in
                                 floatingToolbar(handle: handle, availableSize: size)
@@ -78,9 +85,6 @@ struct MacPDFEditorView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .topLeading) {
-                        if let liveSurface { MacPDFLiveControls(surface: liveSurface, state: state).padding(8) }
-                    }
                     .overlay(alignment: .topTrailing) {
                         if detachedPaletteVisible { detachedPalette(in: geometry.size) }
                     }
@@ -237,10 +241,17 @@ struct MacPDFEditorView: View {
         else { state.canvas?.window?.toggleFullScreen(nil) }
     }
     private func floatingToolbar(handle: MacPDFToolbarDragHandle, availableSize: CGSize) -> some View {
-        MacPDFToolPalette(vertical: state.verticalToolbar, availableSize: availableSize) {
+        MacPDFToolPalette(vertical: state.verticalToolbar, availableSize: availableSize, onExitMarkup: liveSurface.map { surface in
+            { surface.close() }
+        }) {
             toolbarUtilities(handle: handle)
             toolButtons
         }
+    }
+
+    private var liveZoomBottomInset: CGFloat {
+        if state.verticalToolbar { return 12 }
+        return MacPDFToolbarLayout.bottomInset + MacPDFToolbarLayout.horizontalHeight * CGFloat(state.toolbarScale) + 8
     }
 
     // Keep the settings in the PDF canvas so AppKit does not have to negotiate
@@ -293,7 +304,14 @@ struct MacPDFEditorView: View {
                 .help("도구 지원")
                 .accessibilityLabel("도구 지원")
                 Button { state.paletteLocked.toggle() } label: { Image(systemName: state.paletteLocked ? "lock.fill" : "lock.open") }.help("도구창 위치 잠금")
-                Button { state.verticalToolbar.toggle(); state.rememberSettings() } label: { Image(systemName: "rectangle.portrait.rotate") }.help("가로·세로 전환")
+                MacPDFActionButton(title: "", symbol: "rectangle.portrait.rotate", identifier: "pdf.toolbar.rotate", accessibilityTitle: "도구 회전") {
+                    state.verticalToolbar.toggle()
+                    state.rememberSettings()
+                }.frame(width: 32, height: 30)
+                if let liveSurface {
+                    MacPDFLiveBodyEditButton(surface: liveSurface, state: state, freeNotes: freeNotes)
+                    MacPDFLiveTools(surface: liveSurface, state: state)
+                }
     }
     @ViewBuilder private var toolButtons: some View {
         ForEach(MacPDFTool.allCases) { tool in

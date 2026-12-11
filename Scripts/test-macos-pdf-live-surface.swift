@@ -15,6 +15,9 @@ import SwiftUI
         defer { try? FileManager.default.removeItem(at: directory) }
         let surface = MacPDFLiveSurface()
         try surface.open(directory: directory, legacy: Data())
+        surface.editor?.verticalToolbar = false
+        surface.editor?.toolbarOffset = .zero
+        surface.editor?.toolbarScale = 1
         let source = Color(red: 0.9, green: 0.18, blue: 0.12)
         let host = NSHostingView(rootView: source.overlay(alignment: .topLeading) { MacPDFLiveEditor(surface: surface) })
         let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 720, height: 420),
@@ -41,6 +44,7 @@ import SwiftUI
                   color.redComponent > 0.7, color.greenComponent < 0.45, color.blueComponent < 0.4 else {
                 throw failure("The live PDF canvas obscures the portal body.")
             }
+            try checkToolbar(in: host, surface: surface)
         }
         var layoutUpdates = 0
         let observation = surface.$frame.dropFirst().sink { _ in layoutUpdates += 1 }
@@ -61,6 +65,34 @@ import SwiftUI
             throw failure("The attachment PDF canvas lost its scroll view.")
         }
         print("PASS: live PDF canvas shows the portal body after resize and attachment PDFs retain PDFKit scrolling")
+    }
+
+    @MainActor static func checkToolbar(in host: NSView, surface: MacPDFLiveSurface) throws {
+        func button(_ id: String, in view: NSView) -> NSButton? {
+            if view.identifier?.rawValue == id { return view as? NSButton }
+            return view.subviews.lazy.compactMap { button(id, in: $0) }.first
+        }
+        guard let rotate = button("pdf.toolbar.rotate", in: host),
+              let edit = button("pdf.tool.editBody", in: host),
+              let exit = button("pdf.live.exit", in: host),
+              exit.accessibilityLabel() == "마크업 비활성화" else {
+            throw failure("The markup toolbar is missing its rotation, body edit, or exit button.")
+        }
+        let rotateRect = rotate.convert(rotate.bounds, to: host)
+        let editRect = edit.convert(edit.bounds, to: host)
+        let exitRect = exit.convert(exit.bounds, to: host)
+        guard abs(editRect.minX - rotateRect.maxX - 8) < 1,
+              abs(editRect.midY - rotateRect.midY) < 3,
+              exitRect.maxX <= host.bounds.maxX - 8, exitRect.maxX >= host.bounds.maxX - 24,
+              abs(exitRect.midY - editRect.midY) < 3 else {
+            throw failure("Toolbar layout in \(host.bounds): rotate \(rotateRect), body edit \(editRect), exit \(exitRect).")
+        }
+        edit.performClick(nil)
+        guard surface.editsSource, surface.editor?.tool == .view else {
+            throw failure("The toolbar could not enable body editing.")
+        }
+        edit.performClick(nil)
+        guard !surface.editsSource else { throw failure("The toolbar could not disable body editing.") }
     }
 
     static func testZoomQueue() throws {

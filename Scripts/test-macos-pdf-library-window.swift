@@ -68,7 +68,15 @@ struct LibraryFixture: View {
         let data = pdf.dataRepresentation()!
         let first = try repository.createDocument(data: data, fileName: "목록 테스트 A.pdf")
         let second = try repository.createDocument(data: data, fileName: "목록 테스트 B.pdf")
-        let html = Data("<meta charset=utf-8><h1>HTML 목록 미리보기</h1>".utf8)
+        let html = Data("""
+            <!doctype html><meta charset="utf-8"><h1>HTML 목록 미리보기</h1>
+            <button id="filter">완료만 보기</button><output></output>
+            <script>
+              const output = document.querySelector('output');
+              output.textContent = '전체 2건';
+              document.querySelector('#filter').onclick = () => { output.textContent = '완료 1건'; };
+            </script>
+            """.utf8)
         let attachedURL = URL(string: MacPortalConfig.origin + "/api/artifacts/files/html-library-fixture")!
         let attached = try repository.addHTML(data: html, fileName: "첨부.HTML", sourceURL: attachedURL, encodingName: "utf-8")
         let repeated = try repository.addHTML(data: html, fileName: "첨부.HTML", sourceURL: attachedURL.appending(queryItems: [URLQueryItem(name: "preview", value: "1")]))
@@ -93,15 +101,27 @@ struct LibraryFixture: View {
         guard state.attachment?.localDocument == imported, let webView = findView(host, type: WKWebView.self) else {
             throw NSError(domain: "LibraryHTMLRegression", code: 2)
         }
-        var heading: String?
+        var dashboard: String?
         let deadline = Date().addingTimeInterval(5)
-        while heading == nil && Date() < deadline {
-            webView.evaluateJavaScript("document.querySelector('h1')?.textContent ?? null") { value, _ in heading = value as? String }
+        while dashboard == nil && Date() < deadline {
+            webView.evaluateJavaScript("""
+                (() => {
+                  const output = document.querySelector('output');
+                  const filter = document.querySelector('#filter');
+                  if (!output || !filter || !output.textContent) return null;
+                  const summary = output.textContent;
+                  filter.click();
+                  return [document.querySelector('h1').textContent, summary, output.textContent, location.origin].join('|');
+                })()
+                """) { value, _ in dashboard = value as? String }
             pump(0.1)
         }
-        guard heading == "HTML 목록 미리보기",
+        guard dashboard == "HTML 목록 미리보기|전체 2건|완료 1건|null",
+              !webView.configuration.websiteDataStore.isPersistent,
               repository.documents().contains(where: { $0.id == imported.id && $0.lastOpenedAt != nil }) else {
-            throw NSError(domain: "LibraryHTMLRegression", code: 3)
+            throw NSError(domain: "LibraryHTMLRegression", code: 3, userInfo: [
+                NSLocalizedDescriptionKey: "The isolated HTML preview did not populate the report and run its filter on first open."
+            ])
         }
         print("PASS: imported HTML, attachment deduplication, file actions, and library-to-HTML preview")
         let remoteURL = URL(string: MacPortalConfig.origin + "/api/artifacts/files/html-auto-add-fixture")!

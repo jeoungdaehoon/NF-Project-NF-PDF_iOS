@@ -1,15 +1,23 @@
-((token, noteID, saved, useNativeEditor = false, pageZoom = 1) => {
+((token, noteID, saved, useNativeEditor = false, pageZoom = 1, documentPath) => {
   const panels = '[data-linked-document-panel="true"]';
   const visible = node => node?.getClientRects().length && !node.hasAttribute('data-linked-document-closing');
-  const focusedPanel = document.activeElement?.closest(panels);
+  const matchesDetail = node => {
+    if (!visible(node)) return false;
+    const href = node.dataset.detailMarkupSource;
+    return !documentPath || !href || decodeURIComponent(href.split('?')[0]) === documentPath;
+  };
+  const sourceFocus = document.activeElement;
+  const focusedPanel = sourceFocus?.closest(panels);
   const note = noteID && Array.from(document.querySelectorAll('[data-nf-live-note-id]'))
     .find(node => node.dataset.nfLiveNoteId === noteID && visible(node));
-  const detail = visible(focusedPanel) ? focusedPanel
-    : !note && Array.from(document.querySelectorAll(panels)).reverse().find(visible);
+  const detail = matchesDetail(focusedPanel) ? focusedPanel
+    : !note && Array.from(document.querySelectorAll(panels)).reverse().find(matchesDetail);
   const panel = detail || note?.closest('#portal-content');
   const body = detail ? panel.querySelector('[data-linked-document-body="true"]') : panel;
   const bridge = window.webkit?.messageHandlers?.NFAppleLiveDetailPDF;
   if (!panel || !body || !bridge) return false;
+  const isAttached = () => body.isConnected && (!note || detail || (note.isConnected && note.dataset.nfLiveNoteId === noteID));
+  const header = detail ? panel.querySelector('[data-linked-document-header]') : panel.querySelector(':scope > .portal-titlebar');
   let nativePageZoom = useNativeEditor ? pageZoom : 0;
   let nativeWidth = 0, nativeHeight = 0;
   let previousViewport = '';
@@ -46,21 +54,16 @@
   const paddingEdges = ['top', 'right', 'bottom', 'left'];
   const style = element('style');
   style.textContent = `
-    [data-apple-live-detail][data-linked-document-panel] {
-      position: fixed !important; inset: 0 !important; width: 100% !important; height: 100% !important;
-      max-width: none !important; min-width: 0 !important; animation: none !important;
-    }
-    :is([data-current-page-slide-host], [data-workspace-project-overlays]):has(> [data-apple-live-detail]) {
-      position: fixed !important; inset: 0 !important; width: auto !important; height: auto !important; overflow: visible !important;
-    }
-    #portal-content[data-apple-live-detail] {
-      position: fixed !important; inset: 0 !important; width: auto !important; height: auto !important;
-      min-height: 0 !important; transform: none !important; transition: none !important;
-    }
-    [data-apple-live-detail] > [data-linked-document-resizer] { display: none; }
     [data-apple-live-detail] > [data-linked-document-viewport] { margin-top: var(--nf-apple-pdf-toolbar-height, 0px); }
-    [data-apple-pdf-native-toolbar] > :is([data-apple-pdf-tools], [data-apple-pdf-popover]) { display: none !important; }
-    #portal-content[data-apple-live-detail] > :is([data-apple-pdf-tools], [data-apple-pdf-popover]) { position: fixed; }
+    [data-apple-pdf-native-toolbar] > :is([data-apple-pdf-tools], [data-apple-pdf-popover], [data-apple-pdf-zoom-label]) { display: none !important; }
+    #portal-content[data-apple-live-detail] > :is([data-apple-pdf-tools], [data-apple-pdf-popover], [data-apple-pdf-zoom-label]) { position: fixed; }
+    #portal-content[data-apple-live-detail] > :is([data-apple-pdf-tools], [data-apple-pdf-popover]) {
+      left: var(--nf-apple-pdf-note-left); max-width: var(--nf-apple-pdf-note-width);
+    }
+    #portal-content[data-apple-live-detail] > [data-apple-pdf-zoom-label] {
+      right: var(--nf-apple-pdf-note-right); bottom: var(--nf-apple-pdf-note-bottom);
+    }
+    [data-apple-pdf-positioned] { position: relative; }
     [data-apple-pdf-body] { overflow: auto !important; overflow-anchor: none; touch-action: pan-x pan-y; }
     [data-apple-pdf-body][data-apple-pdf-zoom] {
       padding: calc(var(--nf-apple-pdf-padding-top) * var(--nf-apple-pdf-zoom))
@@ -68,10 +71,10 @@
         calc(var(--nf-apple-pdf-padding-bottom) * var(--nf-apple-pdf-zoom))
         calc(var(--nf-apple-pdf-padding-left) * var(--nf-apple-pdf-zoom));
     }
-    [data-apple-pdf-body][data-apple-pdf-zoom] > :not([data-apple-pdf-layer], [data-apple-pdf-tools], [data-apple-pdf-popover], [data-apple-pdf-dialog]) {
+    [data-apple-pdf-body][data-apple-pdf-zoom] > :not(.portal-titlebar, [data-apple-pdf-layer], [data-apple-pdf-tools], [data-apple-pdf-popover], [data-apple-pdf-dialog], [data-apple-pdf-zoom-label]) {
       zoom: var(--nf-apple-pdf-zoom);
     }
-    [data-apple-pdf-body][data-apple-pdf-fixed-width] > :not(.portal-titlebar, [data-apple-pdf-layer], [data-apple-pdf-tools], [data-apple-pdf-popover], [data-apple-pdf-dialog]) {
+    [data-apple-pdf-body][data-apple-pdf-fixed-width] > :not(.portal-titlebar, [data-apple-pdf-layer], [data-apple-pdf-tools], [data-apple-pdf-popover], [data-apple-pdf-dialog], [data-apple-pdf-zoom-label]) {
       min-width: var(--nf-apple-pdf-content-width);
     }
     [data-apple-pdf-body][data-apple-pdf-fixed-width] > .contents { display: block; }
@@ -148,8 +151,12 @@
     [data-apple-pdf-document] header { display: flex; padding: 8px 10px; justify-content: space-between; }
     [data-apple-pdf-document] iframe { flex: 1; min-height: 0; width: 100%; border: 0; }
     [data-apple-pdf-tools] [role="status"] { max-width: 160px; font-size: 11px; }
+    [data-apple-pdf-zoom-label] {
+      position: absolute; z-index: 4; right: 12px; bottom: 12px; border-radius: 999px; padding: 4px 8px;
+      background: color-mix(in srgb, var(--theme-surface-raised, Canvas) 76%, transparent);
+      color: var(--foreground, CanvasText); font: 12px system-ui; font-variant-numeric: tabular-nums; pointer-events: none;
+    }
     @media (max-width: 580px) {
-      [data-apple-pdf-tools] [data-close-label] { display: none; }
       [data-apple-pdf-tools] button { min-width: 36px; height: 36px; }
     }
     :is([data-apple-pdf-popover], [data-apple-pdf-popover] *, [data-apple-pdf-tools] *)[hidden] { display: none !important; }
@@ -157,6 +164,7 @@
 
   panel.setAttribute('data-apple-live-detail', '');
   panel.toggleAttribute('data-apple-pdf-native-toolbar', nativePageZoom > 0);
+  body.toggleAttribute('data-apple-pdf-positioned', getComputedStyle(body).position === 'static');
   body.setAttribute('data-apple-pdf-body', '');
   document.head.append(style);
 
@@ -172,12 +180,13 @@
   const options = element('div', { id: 'nf-apple-pdf-tool-options', 'data-apple-pdf-popover': '', 'data-apple-pdf-options': '', role: 'region', hidden: '' });
   const toolMenu = element('div', { id: 'nf-apple-pdf-tool-menu', 'data-apple-pdf-popover': '', 'data-apple-pdf-tool-menu': '', 'data-popup-menu-list': '', role: 'region', 'aria-label': '도구 지원', hidden: '' });
   const status = element('span', { role: 'status', hidden: '' });
+  const zoomLabel = element('span', { 'data-apple-pdf-zoom-label': '', 'aria-label': '마크업 배율' });
   const fileInput = element('input', { type: 'file', accept: 'image/*', hidden: '' });
   toolbar.append(toolScroll, toolActions, status, fileInput);
-  panel.append(toolbar, options, toolMenu);
+  panel.append(toolbar, options, toolMenu, zoomLabel);
 
   const icons = {
-    close: 'M14 6l-6 6 6 6M8 12h12',
+    close: 'M10 5H4v14h6m6-12 5 5-5 5m5-5H9',
     view: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12m10-3a3 3 0 1 0 0 6 3 3 0 0 0 0-6',
     hand: 'M7 13V8a1 1 0 0 1 2 0v4-7a1 1 0 0 1 2 0v7-8a1 1 0 0 1 2 0v8-6a1 1 0 0 1 2 0v8l2-2a2 2 0 0 1 2 2l-3 6H9l-5-6a2 2 0 0 1 3-1Z',
     pen: 'M5 19l1-5L17 3l4 4-11 11-5 1zm10-14 4 4',
@@ -209,11 +218,7 @@
     parent.append(node);
     return node;
   }
-  const closeButton = button('close', '상세페이지로 돌아가기', () => { void close(true); }, toolbar);
-  const closeLabel = element('span', { 'data-close-label': '' });
-  closeLabel.textContent = '상세페이지로 돌아가기';
-  closeButton.append(closeLabel);
-  toolbar.prepend(closeButton);
+  const closeButton = button('close', '마크업 비활성화', () => { void close(true); }, toolbar);
 
   const previous = [];
   const next = [];
@@ -372,6 +377,7 @@
     remove.hidden = !selected;
     minus.disabled = zoom <= 1;
     plus.disabled = zoom >= 4;
+    zoomLabel.textContent = Math.round(zoom * 100) + '%';
   }
   function setTool(value) {
     if (gesture) cancelGesture();
@@ -387,14 +393,26 @@
     setTool(value);
     showPopover(showOptions ? options : null);
   }
-  function publishViewport() {
-    if (!useNativeEditor || closed || !body.isConnected) return;
+  function visibleBodyFrame() {
     const rect = body.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
+    const originX = rect.left + body.clientLeft, originY = rect.top + body.clientTop;
+    const left = Math.max(0, originX);
+    const top = Math.max(0, originY, !detail ? header?.getBoundingClientRect().bottom ?? 0 : 0);
+    return {
+      left, top, originX, originY,
+      right: Math.min(document.documentElement.clientWidth, originX + body.clientWidth),
+      bottom: Math.min(document.documentElement.clientHeight, originY + body.clientHeight),
+    };
+  }
+  function publishViewport() {
+    if (!useNativeEditor || closed || !isAttached()) return;
+    const { left, top, right, bottom, originX, originY } = visibleBodyFrame();
+    if (right <= left || bottom <= top) return;
     const viewport = JSON.stringify({
-      x: rect.left * nativePageZoom, y: rect.top * nativePageZoom,
-      width: body.clientWidth * nativePageZoom, height: body.clientHeight * nativePageZoom,
-      scrollX: body.scrollLeft * nativePageZoom, scrollY: body.scrollTop * nativePageZoom,
+      x: left * nativePageZoom, y: top * nativePageZoom,
+      width: (right - left) * nativePageZoom, height: (bottom - top) * nativePageZoom,
+      scrollX: (body.scrollLeft + left - originX) * nativePageZoom,
+      scrollY: (body.scrollTop + top - originY) * nativePageZoom,
       scale: zoom * nativePageZoom, zoom, pageZoom: nativePageZoom,
       contentWidth: Number(layer.getAttribute('width')) / zoom,
       contentHeight: Number(layer.getAttribute('height')) / zoom,
@@ -411,7 +429,7 @@
         // Acknowledge only after this frame has applied the scale and its
         // scroll anchor. The native bridge can then submit its newest input.
         return new Promise((resolve, reject) => requestAnimationFrame(() => {
-          if (closed || closing || !body.isConnected) return resolve(false);
+          if (closed || closing || !isAttached()) return resolve(false);
           try {
             changeZoom(x);
             resolve(true);
@@ -460,7 +478,7 @@
     return { x: object.x, y: object.y, w: object.w, h: object.h };
   }
   function layout(scrollTarget) {
-    if (closed || !body.isConnected) return;
+    if (closed || !isAttached()) return;
     const width = body.clientWidth;
     if (zoom === 1 && width > (documentLayout?.width || 0) && width <= 16384) {
       const computed = getComputedStyle(body);
@@ -490,14 +508,30 @@
       publishViewport();
       return;
     }
+    positionWebControls();
+  }
+  function positionWebControls() {
     const height = toolbar.offsetHeight;
-    const header = detail ? panel.querySelector('[data-linked-document-header]') : body.querySelector(':scope > .portal-titlebar');
-    const headerHeight = (header?.offsetHeight || 0) * (detail ? 1 : zoom);
-    panel.style.setProperty('--nf-apple-pdf-popover-top', headerHeight + height + 11 + 'px');
-    toolbar.style.top = headerHeight + 6 + 'px';
-    if (detail) panel.style.setProperty('--nf-apple-pdf-toolbar-height', height + 12 + 'px');
+    const frame = !detail && visibleBodyFrame();
+    const toolbarTop = frame ? frame.top : header?.offsetHeight ?? 0;
+    panel.style.setProperty('--nf-apple-pdf-popover-top', toolbarTop + height + 11 + 'px');
+    toolbar.style.top = toolbarTop + 6 + 'px';
+    if (detail) {
+      panel.style.setProperty('--nf-apple-pdf-toolbar-height', height + 12 + 'px');
+    } else {
+      panel.style.setProperty('--nf-apple-pdf-note-left', frame.left + 8 + 'px');
+      panel.style.setProperty('--nf-apple-pdf-note-width', Math.max(1, frame.right - frame.left - 16) + 'px');
+      panel.style.setProperty('--nf-apple-pdf-note-right', document.documentElement.clientWidth - frame.right + 12 + 'px');
+      panel.style.setProperty('--nf-apple-pdf-note-bottom', document.documentElement.clientHeight - frame.bottom + 12 + 'px');
+    }
   }
   if (useNativeEditor) listen(body, 'scroll', publishViewport, { passive: true });
+  if (!detail) {
+    const onScroll = useNativeEditor ? publishViewport : positionWebControls;
+    if (!useNativeEditor) listen(body, 'scroll', onScroll, { passive: true });
+    listen(window, 'scroll', onScroll, { passive: true });
+    listen(window, 'resize', scheduleLayout);
+  }
   listen(window, 'nfPortalMacZoomState', event => {
     const scale = event.detail?.percent / 100;
     if (nativePageZoom && scale >= .25 && scale <= 5) {
@@ -1129,18 +1163,19 @@
   resize.observe(body);
   resize.observe(toolbar);
   const changes = new MutationObserver(records => {
-    if (!body.isConnected) { void close(false); return; }
+    if (!isAttached()) { void close(false); return; }
     if (records.some(record => !layer.contains(record.target) && !toolbar.contains(record.target) &&
-      !options.contains(record.target) && !toolMenu.contains(record.target))) scheduleLayout();
+      !options.contains(record.target) && !toolMenu.contains(record.target) && !zoomLabel.contains(record.target))) scheduleLayout();
   });
   changes.observe(panel, { childList: true, subtree: true, characterData: true });
-  const detach = new MutationObserver(() => { if (!body.isConnected) void close(false); });
+  const detach = new MutationObserver(() => { if (!isAttached()) void close(false); });
   detach.observe(document.body, { childList: true, subtree: true });
 
   async function close(confirmSource) {
     if (closed) return true;
     if (closing) return false;
     closing = true;
+    closeButton.disabled = true;
     try {
       if (useNativeEditor && !await bridge.postMessage({ token, prepareNativeClose: true })) return false;
       if (confirmSource) {
@@ -1163,30 +1198,38 @@
       toolbar.remove();
       options.remove();
       toolMenu.remove();
-      for (const attr of ['data-apple-pdf-body', 'data-apple-pdf-zoom', 'data-apple-pdf-fixed-width']) body.removeAttribute(attr);
+      zoomLabel.remove();
+      for (const attr of ['data-apple-pdf-body', 'data-apple-pdf-zoom', 'data-apple-pdf-fixed-width', 'data-apple-pdf-positioned']) body.removeAttribute(attr);
       for (const name of ['--nf-apple-pdf-zoom', '--nf-apple-pdf-content-width', ...paddingEdges.map(edge => '--nf-apple-pdf-padding-' + edge)]) {
         body.style.removeProperty(name);
       }
       panel.removeAttribute('data-apple-live-detail');
       panel.removeAttribute('data-apple-pdf-native-toolbar');
-      panel.style.removeProperty('--nf-apple-pdf-toolbar-height');
-      panel.style.removeProperty('--nf-apple-pdf-popover-top');
+      for (const name of ['toolbar-height', 'popover-top', 'note-left', 'note-width', 'note-right', 'note-bottom']) {
+        panel.style.removeProperty('--nf-apple-pdf-' + name);
+      }
       style.remove();
       body.scrollLeft = left;
       body.scrollTop = top;
       delete window.__nfAppleLiveDetailPDF;
+      window.dispatchEvent(new Event('nf:detail-markup-change'));
       await bridge.postMessage({ token, closed: true });
+      if (confirmSource && sourceFocus?.isConnected) sourceFocus.focus({ preventScroll: true });
       return true;
     } catch {
       if (closed) return true;
       setStatus('원본 문서 또는 주석을 저장하지 못했습니다.');
       return false;
-    } finally { closing = false; }
+    } finally {
+      closing = false;
+      closeButton.disabled = false;
+    }
   }
   window.__nfAppleLiveDetailPDF = { close, nativeCommand };
   refresh();
   body.scrollLeft = scrollAtEntry.left;
   body.scrollTop = scrollAtEntry.top;
   publishViewport();
+  window.dispatchEvent(new Event('nf:detail-markup-change'));
   return true;
 })

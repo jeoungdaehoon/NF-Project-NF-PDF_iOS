@@ -210,42 +210,42 @@ private enum LegacyLivePDFAnnotations {
     }
 }
 
-struct MacPDFLiveControls: View {
+struct MacPDFLiveBodyEditButton: View {
     @ObservedObject var surface: MacPDFLiveSurface
+    @ObservedObject var state: MacPDFEditorState
+    @ObservedObject var freeNotes: PDFNoteWorkspaceState
+
+    var body: some View {
+        let active = surface.editsSource && state.tool == .view && !freeNotes.documentTool
+        MacPDFToolPaletteButton(toolID: "editBody", title: "본문 편집", symbol: "square.and.pencil",
+                               isSelected: active, onOffValue: true) {
+            if !active {
+                freeNotes.documentTool = false
+                state.selectTool(.view)
+            }
+            surface.editsSource = !active
+        }
+    }
+}
+
+struct MacPDFLiveTools: View {
+    let surface: MacPDFLiveSurface
     @ObservedObject var state: MacPDFEditorState
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button("상세페이지로 돌아가기", systemImage: "chevron.left", action: surface.close)
-            Toggle(isOn: Binding(get: { surface.editsSource && state.tool == .view }, set: { editing in
-                surface.editsSource = editing
-                if editing {
-                    state.canvas?.freeNotes?.documentTool = false
-                    state.selectTool(.view)
-                }
-            })) {
-                Label("본문 편집", systemImage: "square.and.pencil")
-            }
-            .toggleStyle(.button)
-            Divider().frame(height: 16)
-            control("실행 취소", symbol: "arrow.uturn.backward", id: "pdf.live.undo", action: state.undo).disabled(!state.canUndo)
-            control("다시 실행", symbol: "arrow.uturn.forward", id: "pdf.live.redo", action: state.redo).disabled(!state.canRedo)
-            control("축소", symbol: "minus.magnifyingglass", id: "pdf.live.zoomOut") { surface.zoom(by: 0.8) }
-            control("확대", symbol: "plus.magnifyingglass", id: "pdf.live.zoomIn") { surface.zoom(by: 1.25) }
-            MacPDFLiveZoomLabel(percent: surface.zoomPercent)
-        }
-        .buttonStyle(.borderless)
-        .padding(8)
-        .background(MacPDFPanelSurface(radius: 10))
+        control("실행 취소", symbol: "arrow.uturn.backward", id: "pdf.live.undo", action: state.undo).disabled(!state.canUndo)
+        control("다시 실행", symbol: "arrow.uturn.forward", id: "pdf.live.redo", action: state.redo).disabled(!state.canRedo)
+        control("축소", symbol: "minus.magnifyingglass", id: "pdf.live.zoomOut") { surface.zoom(by: 0.8) }
+        control("확대", symbol: "plus.magnifyingglass", id: "pdf.live.zoomIn") { surface.zoom(by: 1.25) }
     }
 
     private func control(_ title: String, symbol: String, id: String, action: @escaping () -> Void) -> some View {
         MacPDFActionButton(title: "", symbol: symbol, identifier: id, accessibilityTitle: title, action: action)
-            .frame(width: 22, height: 22)
+            .frame(width: 32, height: 30)
     }
 }
 
-private struct MacPDFLiveZoomLabel: View {
+struct MacPDFLiveZoomLabel: View {
     let percent: CurrentValueSubject<Int, Never>
     @State private var displayedPercent = 100
 
@@ -253,6 +253,13 @@ private struct MacPDFLiveZoomLabel: View {
         Text("\(displayedPercent)%")
             .font(.caption)
             .monospacedDigit()
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .foregroundStyle(.primary)
+            .background(Color(nsColor: .windowBackgroundColor).opacity(0.76), in: Capsule())
+            .allowsHitTesting(false)
+            .accessibilityLabel("마크업 배율 \(displayedPercent)%")
+            .accessibilityIdentifier("pdf.live.zoomPercent")
             .onReceive(percent) { displayedPercent = $0 }
     }
 }

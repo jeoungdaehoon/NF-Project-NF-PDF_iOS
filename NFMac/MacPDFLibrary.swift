@@ -781,7 +781,8 @@ struct MacRemotePDFPreviewView: View {
     @State private var image: NSImage?
     @State private var markdown: String?
     @State private var isHTML = false
-    @State private var interactiveHTML = false
+    // Reports populate their tables in the HTML viewer's isolated WebView.
+    @State private var interactiveHTML = true
     @State private var htmlEncodingName: String?
     @State private var markdownEditorURL: URL?
     @State private var confirmsMarkdownClose = false
@@ -1296,7 +1297,7 @@ struct MacRemotePDFPreviewView: View {
         chartOriginal = nil
         markdownEditorURL = nil
         isHTML = false
-        interactiveHTML = false
+        interactiveHTML = true
         htmlEncodingName = nil
         markdownPreviewController.isReady = false
         markdownSearchQuery = ""

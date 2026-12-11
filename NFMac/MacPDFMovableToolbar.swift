@@ -57,18 +57,25 @@ struct MacPDFToolbarBounds: PreferenceKey {
 struct MacPDFToolPalette<Content: View>: View {
     let vertical: Bool
     let availableSize: CGSize
+    var onExitMarkup: (() -> Void)?
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         Group {
             if vertical {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 8, content: content)
+                VStack(spacing: 8) {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: 8, content: content)
+                    }
+                    exitMarkupButton
                 }
                 .frame(width: 42, height: min(400, max(30, availableSize.height - 16)))
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8, content: content)
+                HStack(spacing: 8) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8, content: content)
+                    }
+                    exitMarkupButton
                 }
                 .frame(width: min(720, max(32, availableSize.width - 16)), height: MacPDFToolbarLayout.horizontalHeight - 16)
             }
@@ -77,6 +84,14 @@ struct MacPDFToolPalette<Content: View>: View {
         .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.12), lineWidth: 1).allowsHitTesting(false))
         .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
+    }
+
+    @ViewBuilder private var exitMarkupButton: some View {
+        if let onExitMarkup {
+            MacPDFActionButton(title: "", symbol: "rectangle.portrait.and.arrow.right",
+                               identifier: "pdf.live.exit", accessibilityTitle: "마크업 비활성화", action: onExitMarkup)
+                .frame(width: 32, height: 30)
+        }
     }
 }
 

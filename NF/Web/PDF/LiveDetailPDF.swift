@@ -116,7 +116,7 @@ final class LiveDetailPDF: NSObject, WKScriptMessageHandlerWithReply {
             } catch {
                 guard !Task.isCancelled, webView.url == pageURL else { return }
                 _ = try? await webView.callAsyncJavaScript(
-                    "alert(message);", arguments: ["message": "PDFView를 열지 못했습니다. 문서와 로그인 상태를 확인해 주세요."],
+                    "alert(message);", arguments: ["message": "마크업을 활성화하지 못했습니다. 문서와 로그인 상태를 확인해 주세요."],
                     in: nil, contentWorld: .page
                 )
             }
@@ -158,10 +158,10 @@ final class LiveDetailPDF: NSObject, WKScriptMessageHandlerWithReply {
             let script = try String(contentsOf: resource, encoding: .utf8)
             try openNativeEditor?(file.deletingPathExtension().appendingPathExtension("native"), saved)
             let opened = try await webView.callAsyncJavaScript(
-                "return (\(script))(token, noteID, previous, useNativeEditor, pageZoom);",
+                "return (\(script))(token, noteID, previous, useNativeEditor, pageZoom, documentPath);",
                 arguments: ["token": token, "noteID": noteID.map { $0 as Any } ?? NSNull(),
                             "previous": String(decoding: saved, as: UTF8.self),
-                            "useNativeEditor": openNativeEditor != nil, "pageZoom": webView.pageZoom],
+                            "useNativeEditor": openNativeEditor != nil, "pageZoom": webView.pageZoom, "documentPath": document],
                 in: nil, contentWorld: .page
             )
             guard opened as? Bool == true else { throw CocoaError(.fileReadUnknown) }
