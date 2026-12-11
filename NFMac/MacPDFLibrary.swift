@@ -279,6 +279,20 @@ final class MacPDFLocalStorageRepository {
         if fileManager.fileExists(atPath: path(document.id).path) { try fileManager.copyItem(at: path(document.id), to: path(copied.id)) }
         try move(copied, folderID: document.folderID); return copied
     }
+    func searchableDocuments() -> [(id: String, title: String, folder: String)] {
+        let byID = Dictionary(folders().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return documents().filter { !$0.isDeleted }.map { document in
+            var id = document.folderID
+            var seen = Set<String>()
+            var path: [String] = []
+            while let current = id, seen.insert(current).inserted, let folder = byID[current] {
+                path.append(folder.name)
+                id = folder.parentID
+            }
+            return (document.id, document.fileName, path.reversed().joined(separator: " › "))
+        }
+    }
+
     func folders() -> [Folder] {
         ((try? fileManager.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.lastPathComponent.hasPrefix("folder-") && $0.pathExtension == "json" }

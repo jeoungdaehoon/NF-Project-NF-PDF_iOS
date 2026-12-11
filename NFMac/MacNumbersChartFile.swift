@@ -190,7 +190,7 @@ private extension MacNumbersContents {
 @MainActor
 final class MacChartLibraryNavigation: NSObject, WKNavigationDelegate {
     let search = PortalPDFLibrarySearch(origin: MacPortalConfig.origin) {
-        MacPDFLocalStorageRepository().documents().filter { !$0.isDeleted }.map { ($0.id, $0.fileName) }
+        MacPDFLocalStorageRepository().searchableDocuments()
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,

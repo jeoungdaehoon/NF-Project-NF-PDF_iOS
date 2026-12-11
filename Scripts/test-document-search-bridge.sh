@@ -20,7 +20,7 @@ MainActor.assumeIsolated {
     let config = WKWebViewConfiguration()
     let origin = "https://example.org"
     let bridge = PortalPDFLibrarySearch(origin: origin) {
-        [("html-test", "웹뷰 URL 검증 소명서.html"), ("pdf-test", "HLP.pdf")]
+        [("html-test", "웹뷰 URL 검증 소명서.html", "보안 › 검토"), ("pdf-test", "HLP.pdf", "")]
     }
     config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: PortalPDFLibrarySearch.bridgeName)
     config.userContentController.add(Probe(), name: "result")
@@ -34,7 +34,7 @@ MainActor.assumeIsolated {
             const pdf = await search.postMessage('hlp');
             const empty = await search.postMessage('missing');
             result.postMessage(html.length === 1 && html[0].id === 'html-test' &&
-              html[0].title === '웹뷰 URL 검증 소명서.html' && pdf[0].id === 'pdf-test' &&
+              html[0].title === '웹뷰 URL 검증 소명서.html' && html[0].folder === '보안 › 검토' && pdf[0].id === 'pdf-test' &&
               empty.length === 0 ? 'ok' : 'unexpected results');
           } catch (error) { result.postMessage(String(error)); }
         })();

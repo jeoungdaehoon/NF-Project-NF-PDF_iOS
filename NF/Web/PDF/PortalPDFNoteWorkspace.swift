@@ -7,9 +7,9 @@ import WebKit
 final class PortalPDFLibrarySearch: NSObject, WKScriptMessageHandlerWithReply {
     static let bridgeName = "NFPortalPDFLibrarySearch"
     private let origin: URL
-    private let documents: () -> [(id: String, title: String)]
+    private let documents: () -> [(id: String, title: String, folder: String)]
 
-    init(origin: String, documents: @escaping () -> [(id: String, title: String)]) {
+    init(origin: String, documents: @escaping () -> [(id: String, title: String, folder: String)]) {
         self.origin = URL(string: origin)!
         self.documents = documents
     }
@@ -59,7 +59,7 @@ final class PortalPDFLibrarySearch: NSObject, WKScriptMessageHandlerWithReply {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let matches = documents().lazy.filter { term.isEmpty || $0.title.localizedCaseInsensitiveContains(term) }
         // WebKit cannot serialize Swift lazy collections across the reply bridge.
-        let rows: [[String: String]] = matches.prefix(12).map { ["id": $0.id, "title": $0.title] }
+        let rows: [[String: String]] = matches.prefix(12).map { ["id": $0.id, "title": $0.title, "folder": $0.folder] }
         replyHandler(rows, nil)
     }
 }

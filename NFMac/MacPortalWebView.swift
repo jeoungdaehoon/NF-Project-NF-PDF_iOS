@@ -286,7 +286,7 @@ struct MacPortalWebView: NSViewRepresentable {
         var lastSlideConfiguration: String?
         let liveDetailPDF = LiveDetailPDF()
         let pdfLibrarySearch = PortalPDFLibrarySearch(origin: MacPortalConfig.origin) {
-            MacPDFLocalStorageRepository().documents().filter { !$0.isDeleted }.map { ($0.id, $0.fileName) }
+            MacPDFLocalStorageRepository().searchableDocuments()
         }
         private var popupWindows: [ObjectIdentifier: NSWindow] = [:]
         private var popupWebViews: [ObjectIdentifier: WKWebView] = [:]

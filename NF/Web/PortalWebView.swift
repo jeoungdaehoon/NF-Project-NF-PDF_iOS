@@ -576,7 +576,11 @@ extension PortalWebViewContent {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIDocumentPickerDelegate {
         let liveDetailPDF = LiveDetailPDF()
         let pdfLibrarySearch = PortalPDFLibrarySearch(origin: PortalConfig.portalOrigin) {
-            PortalPDFLocalStorageRepository().documents().filter { !$0.isDeleted }.map { ($0.id, $0.fileName) }
+            let repository = PortalPDFLocalStorageRepository()
+            let names = Dictionary(repository.folders().map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+            return repository.documents().filter { !$0.isDeleted }.map { document in
+                (document.id, document.fileName, document.folderID.flatMap { names[$0] } ?? "")
+            }
         }
         var cloudAuthPopup: PortalCloudAuthPopup?
         /// Google 로그인 Bridge 이름 입니다.
