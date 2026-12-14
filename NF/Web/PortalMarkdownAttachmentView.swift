@@ -139,7 +139,12 @@ struct PortalMarkdownAttachmentView: View {
                         if let url = PortalMarkdownEditorURL.forArtifact(source, origin: PortalConfig.portalOrigin, mode: .preview) {
                             Button { editorURL = url } label: { Label("문서 테마", systemImage: "paintpalette") }
                         }
-                        if let url = PortalMarkdownEditorURL.forArtifact(source, origin: PortalConfig.portalOrigin, mode: .share) {
+                        if case .html(let data, _) = document {
+                            Button { exportOriginal(data, share: true) } label: {
+                                Label("공유하기", systemImage: "square.and.arrow.up")
+                            }
+                            .disabled(!controller.isReady || isSharing)
+                        } else if let url = PortalMarkdownEditorURL.forArtifact(source, origin: PortalConfig.portalOrigin, mode: .share) {
                             Button { editorURL = url } label: { Label("공유하기", systemImage: "square.and.arrow.up") }
                         }
                         Button(action: shareRenderedPDF) {

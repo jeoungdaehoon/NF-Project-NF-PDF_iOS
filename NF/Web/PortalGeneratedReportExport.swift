@@ -8,7 +8,7 @@ nonisolated struct PortalGeneratedReportFile {
     init(_ input: [String: Any], markdownAttachment: Bool = false) throws {
         guard let name = input["name"] as? String, (4...150).contains(name.count),
               !name.contains("/"), !name.contains("\\"), !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
-              name.hasSuffix(".pdf") || name.hasSuffix(".md") || (markdownAttachment && name.hasSuffix(".html")),
+              name.hasSuffix(".pdf") || name.hasSuffix(".md") || (markdownAttachment && PortalTextAttachment.isHTMLFileName(name)),
               let encoded = input["base64"] as? String, encoded.utf8.count <= (markdownAttachment ? 11_184_812 : 1_000_000),
               let data = Data(base64Encoded: encoded), !data.isEmpty else {
             throw NSError(domain: "NFReport", code: 1, userInfo: [NSLocalizedDescriptionKey: "파일 이름·형식·크기를 확인해 주세요."])

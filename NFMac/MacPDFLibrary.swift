@@ -828,7 +828,7 @@ struct MacRemotePDFPreviewView: View {
     @State private var saveDetailEdits: (() async -> Bool)?
     @State private var isReturningToDetail = false
 
-    private enum MoreMenuAction { case sharePDF, openOriginal, saveOriginal, addHTMLToLibrary, fullscreen }
+    private enum MoreMenuAction { case sharePDF, shareOriginalHTML, openOriginal, saveOriginal, addHTMLToLibrary, fullscreen }
     private var isDetailPDF: Bool {
         DetailPDFWorkspace.matches(request.url, origin: URL(string: MacPortalConfig.origin)!)
     }
@@ -938,7 +938,7 @@ struct MacRemotePDFPreviewView: View {
                                     markdownEditorURL = preview
                                 }
                             }
-                            if let share = PortalMarkdownEditorURL.forArtifact(request.url, origin: MacPortalConfig.origin, mode: .share) {
+                            if !isHTML, let share = PortalMarkdownEditorURL.forArtifact(request.url, origin: MacPortalConfig.origin, mode: .share) {
                                 MacAttachmentMenuRow(title: "공유하기", systemImage: "square.and.arrow.up", isEnabled: true) {
                                     isMoreMenuPresented = false
                                     markdownEditorURL = share
@@ -946,6 +946,11 @@ struct MacRemotePDFPreviewView: View {
                             }
                         }
                         if showsDocumentPreview && isHTML {
+                            MacAttachmentMenuRow(title: "공유하기", systemImage: "square.and.arrow.up",
+                                                 isEnabled: attachmentData != nil && markdownPreviewController.isReady) {
+                                pendingMoreMenuAction = .shareOriginalHTML
+                                isMoreMenuPresented = false
+                            }
                             MacAttachmentMenuRow(title: interactiveHTML ? "HTML 문서 동작 끄기" : "HTML 문서 동작 켜기", systemImage: "cursorarrow.click", isEnabled: true) {
                                 isMoreMenuPresented = false
                                 markdownPreviewController.isReady = false
@@ -1289,6 +1294,14 @@ struct MacRemotePDFPreviewView: View {
         pendingMoreMenuAction = nil
         switch action {
         case .sharePDF: markdownPreviewController.sharePDF(fileName: title)
+        case .shareOriginalHTML:
+            guard let attachmentData else { return }
+            do {
+                let url = try makeAttachmentCopy(attachmentData)
+                markdownPreviewController.shareOriginal(url)
+            } catch {
+                Self.showFileError("원본 HTML 파일을 공유하지 못했습니다.", error: error)
+            }
         case .openOriginal: openInDefaultApplication()
         case .saveOriginal: saveAttachment()
         case .addHTMLToLibrary: addHTMLToLibrary(reportFailure: true)
@@ -1513,18 +1526,23 @@ struct MacRemotePDFPreviewView: View {
     private func openInDefaultApplication() {
         guard let attachmentData else { return }
         do {
-            let directory = FileManager.default.temporaryDirectory
-                .appendingPathComponent("NF-AttachmentPreview", isDirectory: true)
-                .appendingPathComponent(request.id.uuidString, isDirectory: true)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let url = directory.appendingPathComponent(Self.safeFileName(title))
-            try attachmentData.write(to: url, options: .atomic)
+            let url = try makeAttachmentCopy(attachmentData)
             guard NSWorkspace.shared.open(url) else {
                 throw CocoaError(.fileNoSuchFile)
             }
         } catch {
             Self.showFileError("첨부 파일을 기본 앱에서 열지 못했습니다.", error: error)
         }
+    }
+
+    private func makeAttachmentCopy(_ data: Data) throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NF-AttachmentPreview", isDirectory: true)
+            .appendingPathComponent(request.id.uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent(Self.safeFileName(title))
+        try data.write(to: url, options: .atomic)
+        return url
     }
 
     private static func safeFileName(_ value: String) -> String {

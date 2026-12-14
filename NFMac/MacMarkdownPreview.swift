@@ -102,18 +102,28 @@ final class MacMarkdownPreviewController: NSObject, ObservableObject, NSSharingS
                         .joined(separator: "-")
                     let url = directory.appendingPathComponent(name.isEmpty ? "문서.pdf" : "\(name).pdf")
                     try data.write(to: url, options: .atomic)
-                    let picker = NSSharingServicePicker(items: [url])
-                    self.sharingPicker = picker
                     self.sharedPDFURL = url
-                    picker.delegate = self
-                    let topY = webView.isFlipped ? webView.bounds.minY + 20 : webView.bounds.maxY - 20
-                    picker.show(relativeTo: NSRect(x: webView.bounds.maxX - 20, y: topY, width: 1, height: 1), of: webView, preferredEdge: .minY)
+                    self.presentSharingPicker(url, from: webView)
                     self.isSharing = false
                 } catch {
                     self.showShareError(error)
                 }
             }
         }
+    }
+
+    func shareOriginal(_ url: URL) {
+        guard let webView else { return }
+        sharedPDFURL = nil
+        presentSharingPicker(url, from: webView)
+    }
+
+    private func presentSharingPicker(_ url: URL, from webView: WKWebView) {
+        let picker = NSSharingServicePicker(items: [url])
+        sharingPicker = picker
+        picker.delegate = self
+        let topY = webView.isFlipped ? webView.bounds.minY + 20 : webView.bounds.maxY - 20
+        picker.show(relativeTo: NSRect(x: webView.bounds.maxX - 20, y: topY, width: 1, height: 1), of: webView, preferredEdge: .minY)
     }
 
     func sharingServicePicker(
