@@ -310,6 +310,7 @@ struct MacPortalWebView: NSViewRepresentable {
             self.onFindCommand = onFindCommand
             self.onFindNextCommand = onFindNextCommand
             super.init()
+            liveDetailPDF.backgroundTiles = MacPDFLiveSurface.backgroundTiles
             liveDetailPDF.openNativeEditor = { [weak self] directory, legacy in
                 try self?.model.livePDFSurface.open(directory: directory, legacy: legacy)
             }

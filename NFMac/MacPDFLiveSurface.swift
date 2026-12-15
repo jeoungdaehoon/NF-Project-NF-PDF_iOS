@@ -18,8 +18,7 @@ final class MacPDFLiveSurface: ObservableObject {
     private var lastExtent: CGSize?
     private var extentUpdateScheduled = false
 
-    func open(directory: URL, legacy: Data) throws {
-        reset()
+    private static func restore(directory: URL, legacy: Data) throws -> MacPDFEditorState {
         let document = PDFDocument()
         let page = PDFPage()
         page.setBounds(CGRect(x: 0, y: -1, width: 1, height: 1), for: .mediaBox)
@@ -29,6 +28,55 @@ final class MacPDFLiveSurface: ObservableObject {
         if !FileManager.default.fileExists(atPath: directory.appendingPathComponent("edits.plist").path) {
             state.objects = try LegacyLivePDFAnnotations.read(legacy)
         }
+        if state.error != nil { throw CocoaError(.fileReadCorruptFile) }
+        return state
+    }
+
+    // Live PDF coordinates have a top-left origin and negative y below the origin.
+    static func backgroundTiles(directory: URL, legacy: Data) throws -> [[String: Any]] {
+        let state = try restore(directory: directory, legacy: legacy)
+        let objects = state.objects.filter { !$0.isTransient && $0.page == 0 }
+        let annotations = state.document.page(at: 0)?.annotations ?? []
+        let rects = objects.filter { $0.kind != .connector }.map { object in
+            MacPDFObjectRenderer.corners(object).reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
+                .insetBy(dx: -max(16, object.style.width), dy: -max(16, object.style.width))
+        } + annotations.map(\.bounds)
+        let bounds = rects.reduce(CGRect.null) { $0.union($1) }
+        guard !bounds.isNull else { return [] }
+        guard bounds.width <= 32768, bounds.height <= 500000 else { throw CocoaError(.fileReadTooLarge) }
+        var tiles: [[String: Any]] = []
+        var total = 0
+        for y in stride(from: max(0, floor(-bounds.maxY)), to: ceil(-bounds.minY), by: 1024) {
+            for x in stride(from: max(0, floor(bounds.minX)), to: ceil(bounds.maxX), by: 1024) {
+                let w = min(1024, ceil(bounds.maxX) - x), h = min(1024, ceil(-bounds.minY) - y)
+                let tile = CGRect(x: x, y: -y - h, width: w, height: h)
+                if !objects.contains(where: { $0.kind == .connector }) && !rects.contains(where: { $0.intersects(tile) }) { continue }
+                let png: Data = try autoreleasepool {
+                    guard let ctx = CGContext(data: nil, width: Int(w * 2), height: Int(h * 2), bitsPerComponent: 8,
+                        bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                        else { throw CocoaError(.fileReadUnknown) }
+                    ctx.scaleBy(x: 2, y: 2)
+                    ctx.translateBy(x: -x, y: y + h)
+                    NSGraphicsContext.saveGraphicsState()
+                    defer { NSGraphicsContext.restoreGraphicsState() }
+                    NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+                    for annotation in annotations { annotation.draw(with: .mediaBox, in: ctx) }
+                    for object in objects { MacPDFObjectRenderer.draw(object, objects: objects, context: ctx) }
+                    guard let image = ctx.makeImage(), let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+                        else { throw CocoaError(.fileReadUnknown) }
+                    return data
+                }
+                total += png.count
+                guard total < 24 * 1024 * 1024, tiles.count < 128 else { throw CocoaError(.fileReadTooLarge) }
+                tiles.append(["x": x, "y": y, "width": w, "height": h, "src": "data:image/png;base64," + png.base64EncodedString()])
+            }
+        }
+        return tiles
+    }
+
+    func open(directory: URL, legacy: Data) throws {
+        reset()
+        let state = try Self.restore(directory: directory, legacy: legacy)
         editor = state
         edits = state.$undoCount.combineLatest(state.$redoCount)
             .sink { [weak self] _, _ in self?.scheduleExtentUpdate() }

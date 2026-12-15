@@ -1,4 +1,4 @@
-((token, noteID, saved, useNativeEditor = false, pageZoom = 1, documentPath) => {
+((token, noteID, saved, useNativeEditor = false, pageZoom = 1, documentPath, backgroundTiles) => {
   const panels = '[data-linked-document-panel="true"]';
   const visible = node => node?.getClientRects().length && !node.hasAttribute('data-linked-document-closing');
   const matchesDetail = node => {
@@ -50,6 +50,56 @@
     return node;
   };
 
+  const icons = {
+    close: 'M10 5H4v14h6m6-12 5 5-5 5m5-5H9',
+    view: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12m10-3a3 3 0 1 0 0 6 3 3 0 0 0 0-6',
+    hand: 'M7 13V8a1 1 0 0 1 2 0v4-7a1 1 0 0 1 2 0v7-8a1 1 0 0 1 2 0v8-6a1 1 0 0 1 2 0v8l2-2a2 2 0 0 1 2 2l-3 6H9l-5-6a2 2 0 0 1 3-1Z',
+    pen: 'M5 19l1-5L17 3l4 4-11 11-5 1zm10-14 4 4',
+    handwriting: 'M3 18c4-9 8-13 10-13 4 0-2 11-5 11-2 0 0-6 4-6 5 0 0 7 4 7 2 0 4-2 5-3',
+    highlighter: 'm4 16 4-5L17 2l5 5-9 9-5 4H4Zm4-5 5 5M3 22h12',
+    neon: 'M12 2v4m6 0-2 3m5 3h-4M4 12H1m5-6 2 3m0 12v-7a4 4 0 0 1 8 0v7m-11 0h14',
+    eraser: 'm3 15 11-12 8 7-10 11H9Zm5-5 8 7m-4 4h10',
+    select: 'M6 3v17l5-5 4 7 3-2-4-7 7-1Z',
+    shape: 'M4 4h16v16H4Z',
+    text: 'M4 6V3h16v3M12 3v18m-4 0h8',
+    image: 'M3 4h18v16H3Zm0 13 6-6 5 5 3-3 4 4M17 8h.1',
+    connector: 'M6 6h8q4 0 4 4v4m-12-8a2 2 0 1 1-4 0 2 2 0 0 1 4 0m14 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
+    document: 'M6 3h9l5 5v13H6Zm9 0v5h5M9 12h8m-8 4h8',
+    link: 'm10 13 4-4m-5 8-2 2a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2-2 2-2a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0',
+    undo: 'm9 5-5 5 5 5m-5-5h10q7 0 7 7',
+    redo: 'm15 5 5 5-5 5m5-5H10q-7 0-7 7',
+    minus: 'M4 12h16', plus: 'M4 12h16M12 4v16',
+    settings: 'M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-6 0v6',
+    list: 'M8 6h13M8 12h13M8 18h13M3 6h.1M3 12h.1M3 18h.1',
+    dismiss: 'M6 6l12 12M6 18 18 6',
+    trash: 'M3 6h18M8 6V3h8v3M5 6l1 15h12l1-15m-9 4v7m4-7v7',
+  };
+  if (backgroundTiles) {
+    if (objects.length) {
+      let width = 1, height = 1;
+      const root = svg('svg');
+      for (const object of objects) {
+        // Connectors derive their endpoints from the two shapes and have no bounds.
+        if (!object.source || !object.target) {
+          const r = box(object);
+          width = Math.max(width, Math.ceil(r.x + r.w + 18));
+          height = Math.max(height, Math.ceil(r.y + r.h + 18));
+        }
+        root.append(renderObject(object));
+      }
+      root.setAttribute('width', width);
+      root.setAttribute('height', height);
+      const xml = new XMLSerializer().serializeToString(root);
+      const bytes = new TextEncoder().encode(xml);
+      let raw = '';
+      for (let i = 0; i < bytes.length; i += 8192) raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      backgroundTiles.push({ x: 0, y: 0, width, height, src: 'data:image/svg+xml;base64,' + btoa(raw) });
+    }
+    window.dispatchEvent(new CustomEvent('nf-markup-background', {
+      detail: { request: token, tiles: backgroundTiles, width: savedLayout?.width },
+    }));
+    return true;
+  }
   const scrollAtEntry = { left: body.scrollLeft, top: body.scrollTop };
   const paddingEdges = ['top', 'right', 'bottom', 'left'];
   const style = element('style');
@@ -185,30 +235,6 @@
   toolbar.append(toolScroll, toolActions, status, fileInput);
   panel.append(toolbar, options, toolMenu, zoomLabel);
 
-  const icons = {
-    close: 'M10 5H4v14h6m6-12 5 5-5 5m5-5H9',
-    view: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12m10-3a3 3 0 1 0 0 6 3 3 0 0 0 0-6',
-    hand: 'M7 13V8a1 1 0 0 1 2 0v4-7a1 1 0 0 1 2 0v7-8a1 1 0 0 1 2 0v8-6a1 1 0 0 1 2 0v8l2-2a2 2 0 0 1 2 2l-3 6H9l-5-6a2 2 0 0 1 3-1Z',
-    pen: 'M5 19l1-5L17 3l4 4-11 11-5 1zm10-14 4 4',
-    handwriting: 'M3 18c4-9 8-13 10-13 4 0-2 11-5 11-2 0 0-6 4-6 5 0 0 7 4 7 2 0 4-2 5-3',
-    highlighter: 'm4 16 4-5L17 2l5 5-9 9-5 4H4Zm4-5 5 5M3 22h12',
-    neon: 'M12 2v4m6 0-2 3m5 3h-4M4 12H1m5-6 2 3m0 12v-7a4 4 0 0 1 8 0v7m-11 0h14',
-    eraser: 'm3 15 11-12 8 7-10 11H9Zm5-5 8 7m-4 4h10',
-    select: 'M6 3v17l5-5 4 7 3-2-4-7 7-1Z',
-    shape: 'M4 4h16v16H4Z',
-    text: 'M4 6V3h16v3M12 3v18m-4 0h8',
-    image: 'M3 4h18v16H3Zm0 13 6-6 5 5 3-3 4 4M17 8h.1',
-    connector: 'M6 6h8q4 0 4 4v4m-12-8a2 2 0 1 1-4 0 2 2 0 0 1 4 0m14 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
-    document: 'M6 3h9l5 5v13H6Zm9 0v5h5M9 12h8m-8 4h8',
-    link: 'm10 13 4-4m-5 8-2 2a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2-2 2-2a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0',
-    undo: 'm9 5-5 5 5 5m-5-5h10q7 0 7 7',
-    redo: 'm15 5 5 5-5 5m5-5H10q-7 0-7 7',
-    minus: 'M4 12h16', plus: 'M4 12h16M12 4v16',
-    settings: 'M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-6 0v6',
-    list: 'M8 6h13M8 12h13M8 18h13M3 6h.1M3 12h.1M3 18h.1',
-    dismiss: 'M6 6l12 12M6 18 18 6',
-    trash: 'M3 6h18M8 6V3h8v3M5 6l1 15h12l1-15m-9 4v7m4-7v7',
-  };
   function button(icon, label, action, parent = toolScroll) {
     const node = element('button', { type: 'button', title: label, 'aria-label': label });
     const graphic = svg('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
@@ -257,7 +283,7 @@
   ]);
   const inkTools = new Set(['pen', 'handwriting', 'highlighter', 'neon', 'shape', 'connector', 'document', 'link', 'text']);
   const passiveTools = new Set(['view', 'hand', 'image']);
-  const toolsWithOptions = new Set([...inkTools, 'eraser', 'image']);
+  const toolsWithOptions = new Set([...inkTools, 'eraser', 'image', 'select']);
   const autoShowOptions = new Set(['shape', 'text', 'image', 'connector']);
   const toolButtons = new Map();
   const menuButtons = new Map();
@@ -319,6 +345,19 @@
     options.append(node);
     return input;
   }
+  let moveStep = 2;
+  try {
+    const savedStep = Number(localStorage.getItem('nf.markup.moveStep'));
+    if (Number.isInteger(savedStep) && savedStep >= 1 && savedStep <= 20) moveStep = savedStep;
+  } catch {}
+  const stepInput = field('이동 간격 ' + moveStep + ' px', element('input', {
+    type: 'range', min: '1', max: '20', step: '1', value: moveStep, 'aria-label': '이동 간격',
+  }));
+  listen(stepInput, 'input', () => {
+    moveStep = Number(stepInput.value);
+    stepInput.parentNode.firstChild.textContent = '이동 간격 ' + moveStep + ' px';
+    try { localStorage.setItem('nf.markup.moveStep', String(moveStep)); } catch {}
+  });
   const colorInput = field('색상', element('input', { type: 'color', value: color }));
   const widthInput = field('두께', element('input', { type: 'range', min: '1', max: '36', value: lineWidth }));
   const fillInput = field('도형 채우기', element('input', { type: 'checkbox' }));
@@ -689,6 +728,53 @@
   function resizeCorners(rect) {
     return [[rect.x, rect.y], [rect.x + rect.w, rect.y], [rect.x, rect.y + rect.h], [rect.x + rect.w, rect.y + rect.h]];
   }
+  function drawGuides(layer, r, others, left, top, width, height, zoom) {
+    const group = svg('g', { 'pointer-events': 'none', 'data-markup-guides': '', transform: 'translate(' + left + ' ' + top + ') scale(' + (1/zoom) + ')' });
+    const cyan = '#44dfff', pink = '#ff4caa';
+    const line = (x1,y1,x2,y2,stroke) => group.append(svg('line', {x1,y1,x2,y2,stroke,'stroke-width':1}));
+    const label = (x,y,value,fill='white') => {
+      const text = svg('text', {x,y,fill,'font-size':10,'font-family':'system-ui','paint-order':'stroke',stroke:'#15171c','stroke-width':3});
+      text.textContent = value;
+      group.append(text);
+    };
+    const X = x => (x-left)*zoom, Y = y => (y-top)*zoom;
+    line(X(r.x),0,X(r.x),height,cyan);
+    line(0,Y(r.y),width,Y(r.y),cyan);
+    let above = Infinity, below = Infinity;
+    for (const b of others) {
+      for (const f of [0,.5,1]) {
+        const y = r.y + f*r.h, x = r.x + f*r.w;
+        if ([0,.5,1].some(k=>Math.abs(y-b.y-k*b.h)<.51)) line(0,Y(y),width,Y(y),pink);
+        if ([0,.5,1].some(k=>Math.abs(x-b.x-k*b.w)<.51)) line(X(x),0,X(x),height,pink);
+      }
+      if (b.x+b.w < r.x || b.x > r.x+r.w) continue;
+      if (b.y+b.h <= r.y) above = Math.min(above,r.y-b.y-b.h);
+      if (b.y >= r.y+r.h) below = Math.min(below,b.y-r.y-r.h);
+    }
+    if (Math.abs(above-below)<.51) {
+      const x = X(r.x+r.w/2);
+      for (const [a,b] of [[Y(r.y-above),Y(r.y)],[Y(r.y+r.h),Y(r.y+r.h+below)]]) {
+        line(x,a,x,b,pink); line(x-5,a,x+5,a,pink); line(x-5,b,x+5,b,pink);
+        label(x+7,(a+b)/2+4,Math.round(above)+' px',pink);
+      }
+    }
+    group.append(svg('rect',{width,height:20,fill:'#202228ee'}),svg('rect',{width:34,height,fill:'#202228ee'}));
+    const unit = zoom>=1 ? 10 : zoom>=.5 ? 20 : 50;
+    for (let n=Math.ceil(left/unit); X(n*unit)<width; n++) {
+      const x=X(n*unit);
+      line(x,n%5?16:12,x,20,'white');
+      if (!(n%5)) label(x+2,11,n*unit);
+    }
+    for (let n=Math.ceil(top/unit); Y(n*unit)<height; n++) {
+      const y=Y(n*unit);
+      line(n%5?30:26,y,34,y,'white');
+      if (!(n%5)) label(1,y+10,n*unit);
+    }
+    label(Math.max(36, Math.min(width-52,X(r.x))),13,Math.round(r.x)+' px',cyan);
+    label(2,Math.max(32, Math.min(height-4,Y(r.y))),Math.round(r.y)+' px',cyan);
+    layer.append(group);
+  }
+
   function updateGesture(p) {
     const g = gesture;
     if (!g) return;
@@ -704,7 +790,11 @@
     }
     const [x, y] = p;
     const [startX, startY] = g.start;
-    const dx = x - startX, dy = y - startY;
+    let dx = x - startX, dy = y - startY;
+    if (g.kind === 'move') {
+      dx = Math.round(dx / moveStep) * moveStep;
+      dy = Math.round(dy / moveStep) * moveStep;
+    }
     if (g.kind === 'resize') {
       const rect = box(g.original);
       const left = g.corner % 2 === 0, top = g.corner < 2;
@@ -730,6 +820,12 @@
       if (g.draft.points.length < 16000 && Math.hypot(x - last[0], y - last[1]) > .35) g.draft.points.push(p);
     }
     if (g.draft) preview.replaceChildren(renderObject(g.draft));
+    if (g.kind === 'move' || g.kind === 'shape') {
+      const frame = visibleBodyFrame();
+      drawGuides(preview, box(g.draft), objects.filter(o => o !== g.original && o.kind !== 'connector').map(box),
+        (body.scrollLeft + frame.left - frame.originX) / zoom, (body.scrollTop + frame.top - frame.originY) / zoom,
+        frame.right - frame.left, frame.bottom - frame.top, zoom);
+    }
   }
 
   listen(layer, 'pointerdown', event => {

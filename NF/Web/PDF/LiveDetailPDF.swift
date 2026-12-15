@@ -52,6 +52,7 @@ final class LiveDetailPDF: NSObject, WKScriptMessageHandlerWithReply {
         let contentWidth, contentHeight: Double
     }
 
+    var backgroundTiles: ((URL, Data) throws -> [[String: Any]])?
     var openNativeEditor: ((URL, Data) throws -> Void)?
     var updateNativeViewport: ((NativeViewport) -> Void)?
     var reportNativeError: ((String) -> Void)?
@@ -97,6 +98,9 @@ final class LiveDetailPDF: NSObject, WKScriptMessageHandlerWithReply {
               parts[4].range(of: #"^[a-zA-Z0-9_-]{1,120}$"#, options: .regularExpression) != nil else { return false }
         let noteID = parts[3] == "note" && pageURL.path == "/custom/" + parts[4] ? parts[4] : nil
 
+        let background = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+            .first(where: { $0.name == "markupBackground" })?.value
+        if let background, UUID(uuidString: background) == nil { return true }
         pending?.cancel()
         pending = Task { [weak self, weak webView] in
             guard let self, let webView else { return }
@@ -110,11 +114,17 @@ final class LiveDetailPDF: NSObject, WKScriptMessageHandlerWithReply {
                 guard let account = account as? String, !account.isEmpty, webView.url == pageURL else {
                     throw URLError(.userAuthenticationRequired)
                 }
-                try await open(webView: webView, origin: origin, pageURL: pageURL, document: url.path, noteID: noteID, account: account)
+                try await open(webView: webView, origin: origin, pageURL: pageURL, document: url.path, noteID: noteID, account: account, background: background)
             } catch is CancellationError {
                 return
             } catch {
                 guard !Task.isCancelled, webView.url == pageURL else { return }
+                if let background {
+                    _ = try? await webView.callAsyncJavaScript(
+                        "window.dispatchEvent(new CustomEvent('nf-markup-background',{detail:{request,error:true}}));",
+                        arguments: ["request": background], in: nil, contentWorld: .page)
+                    return
+                }
                 _ = try? await webView.callAsyncJavaScript(
                     "alert(message);", arguments: ["message": "마크업을 활성화하지 못했습니다. 문서와 로그인 상태를 확인해 주세요."],
                     in: nil, contentWorld: .page
@@ -133,7 +143,7 @@ final class LiveDetailPDF: NSObject, WKScriptMessageHandlerWithReply {
         closeNativeEditor?()
     }
 
-    private func open(webView: WKWebView, origin: URL, pageURL: URL, document: String, noteID: String?, account: String) async throws {
+    private func open(webView: WKWebView, origin: URL, pageURL: URL, document: String, noteID: String?, account: String, background: String?) async throws {
         guard let resource = Bundle.main.url(forResource: "apple-live-detail-pdf", withExtension: "js") else {
             throw CocoaError(.fileNoSuchFile)
         }
@@ -149,6 +159,18 @@ final class LiveDetailPDF: NSObject, WKScriptMessageHandlerWithReply {
         let key = Self.digest(Data("\(origin.absoluteString)\n\(account)\n\(document)".utf8))
         let file = directory.appendingPathComponent(key).appendingPathExtension("json")
         let saved = try Self.savedData(at: file)
+        if let background {
+            let native = file.deletingPathExtension().appendingPathExtension("native")
+            let tiles = try backgroundTiles?(native, saved) ?? []
+            let script = try String(contentsOf: resource, encoding: .utf8)
+            let sent = try await webView.callAsyncJavaScript(
+                "return (\(script))(request, noteID, previous, nativeEditor, 1, documentPath, tiles);",
+                arguments: ["request": background, "noteID": noteID.map { $0 as Any } ?? NSNull(),
+                            "previous": String(decoding: saved, as: UTF8.self), "nativeEditor": backgroundTiles != nil,
+                            "documentPath": document, "tiles": tiles], in: nil, contentWorld: .page)
+            guard sent as? Bool == true else { throw CocoaError(.fileReadUnknown) }
+            return
+        }
         let token = UUID().uuidString
         let revision = Self.digest(saved)
         session = Session(token: token, origin: origin, file: file, revision: revision)

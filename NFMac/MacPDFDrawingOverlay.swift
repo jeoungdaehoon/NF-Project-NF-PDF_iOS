@@ -24,5 +24,74 @@ final class MacPDFDrawingOverlay: NSView {
             context.restoreGState()
         }
         canvas.drawConnectionOverlay(in: context)
+        if let viewport = canvas.liveSurface?.viewport, let rect = canvas.guideBounds {
+            drawGuides(rect, canvas: canvas, viewport: viewport, context: context)
+        }
+    }
+
+    private func drawGuides(_ rect: CGRect, canvas: MacPDFEditingView, viewport: LiveDetailPDF.NativeViewport, context: CGContext) {
+        guard let editor = canvas.editor else { return }
+        let scale = CGFloat(viewport.scale)
+        let sx = CGFloat(viewport.scrollX), sy = CGFloat(viewport.scrollY)
+        let width = bounds.width, height = bounds.height
+        context.saveGState()
+        defer { context.restoreGState() }
+        if !isFlipped { context.translateBy(x: 0, y: height); context.scaleBy(x: 1, y: -1) }
+        func line(_ x: CGFloat, _ y: CGFloat, _ u: CGFloat, _ v: CGFloat, _ color: NSColor) {
+            context.setStrokeColor(color.cgColor)
+            context.setLineWidth(1)
+            context.move(to: CGPoint(x: x, y: y))
+            context.addLine(to: CGPoint(x: u, y: v))
+            context.strokePath()
+        }
+        func label(_ text: String, _ x: CGFloat, _ y: CGFloat, _ color: NSColor) {
+            let point = CGPoint(x: x, y: isFlipped ? y : height - y - 12)
+            context.saveGState()
+            if !isFlipped { context.translateBy(x: 0, y: height); context.scaleBy(x: 1, y: -1) }
+            (text as NSString).draw(at: point, withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium),
+                .foregroundColor: color, .backgroundColor: NSColor.black.withAlphaComponent(0.8)])
+            context.restoreGState()
+        }
+        let x = rect.minX * scale - sx, y = -rect.maxY * scale - sy
+        let accent = NSColor.systemCyan, match = NSColor.systemPink
+        line(x, 0, x, height, accent)
+        line(0, y, width, y, accent)
+        var above: CGFloat?, below: CGFloat?
+        for object in canvas.renderingObjects where !editor.selection.contains(object.id) && object.kind != .connector && !object.isTransient {
+            let b = MacPDFObjectRenderer.corners(object).reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
+            for a in [rect.minY, rect.midY, rect.maxY] where [b.minY, b.midY, b.maxY].contains(where: { abs($0 - a) < 0.51 }) {
+                line(0, -a * scale - sy, width, -a * scale - sy, match)
+            }
+            for a in [rect.minX, rect.midX, rect.maxX] where [b.minX, b.midX, b.maxX].contains(where: { abs($0 - a) < 0.51 }) {
+                line(a * scale - sx, 0, a * scale - sx, height, match)
+            }
+            guard b.maxX >= rect.minX, b.minX <= rect.maxX else { continue }
+            if b.minY >= rect.maxY { above = min(above ?? .infinity, b.minY - rect.maxY) }
+            if b.maxY <= rect.minY { below = min(below ?? .infinity, rect.minY - b.maxY) }
+        }
+        if let a = above, let b = below, abs(a - b) < 0.51 {
+            let mid = rect.midX * scale - sx, bottom = -rect.minY * scale - sy
+            for (start, end) in [(y - a * scale, y), (bottom, bottom + b * scale)] {
+                line(mid, start, mid, end, match)
+                for edge in [start,end] { line(mid - 5, edge, mid + 5, edge, match) }
+                label("\(Int(a.rounded())) px", mid + 6, (start + end) / 2 - 6, match)
+            }
+        }
+        context.setFillColor(NSColor.black.withAlphaComponent(0.75).cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: 20))
+        context.fill(CGRect(x: 0, y: 20, width: 34, height: height))
+        let interval: CGFloat = scale >= 1 ? 10 : scale >= 0.5 ? 20 : scale >= 0.2 ? 50 : 100
+        for horizontal in [true, false] {
+            let offset = horizontal ? sx : sy, end = horizontal ? width : height
+            let first = Int(ceil(offset / scale / interval))
+            for i in first...max(first, Int(ceil((offset + end) / scale / interval))) {
+                let p = CGFloat(i) * interval * scale - offset, major = i % 5 == 0
+                if horizontal { line(p, major ? 12 : 16, p, 20, .white) }
+                else { line(major ? 26 : 30, p, 34, p, .white) }
+                if major { label(String(Int(CGFloat(i) * interval)), horizontal ? p + 2 : 1, horizontal ? 0 : p + 1, .white) }
+            }
+        }
+        label("\(Int(rect.minX.rounded())) px", max(35, min(x, width - 55)), 2, accent)
+        label("\(Int(-rect.maxY.rounded())) px", 2, max(21, min(y, height - 14)), accent)
     }
 }

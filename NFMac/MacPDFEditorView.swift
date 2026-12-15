@@ -29,6 +29,7 @@ struct MacPDFWorkspace: View {
 }
 
 struct MacPDFEditorView: View {
+    @AppStorage("nf.markup.moveStep") private var moveStep = 2
     @StateObject private var freeNotes = PDFNoteWorkspaceState(origin: URL(string: MacPortalConfig.origin)!)
     @AppStorage(MacPortalPreferences.appearanceKey) private var appearance = MacPortalAppearance.system
     @ObservedObject var state: MacPDFEditorState
@@ -361,6 +362,10 @@ struct MacPDFEditorView: View {
             VStack(alignment: .leading, spacing: 10) {
                 MacPDFToolOptionsHeader(title: freeNotes.documentTool ? "문서 설정" : "\(state.tool.title) 설정",
                                         symbol: freeNotes.documentTool ? "doc.text" : state.tool.symbol, onClose: onClose)
+                if liveSurface != nil {
+                    Stepper("이동 간격  \(moveStep) px", value: $moveStep, in: 1...20)
+                        .accessibilityIdentifier("markup.moveStep")
+                }
                 if freeNotes.documentTool {
                     PDFDocumentToolOptions(style: Binding(get: { freeNotes.configuredMarkerStyle }, set: { freeNotes.configuredMarkerStyle = $0 }),
                                               recent: freeNotes.recentDocumentIcons,

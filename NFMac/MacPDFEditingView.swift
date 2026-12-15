@@ -679,6 +679,17 @@ final class MacPDFEditingView: PDFView, NSTextViewDelegate {
         default: break
         }
     }
+    private var moveStep: CGFloat {
+        let value = UserDefaults.standard.integer(forKey: "nf.markup.moveStep")
+        return (1...20).contains(value) ? CGFloat(value) : 2
+    }
+
+    var guideBounds: CGRect? {
+        if moving && resizeHandle == nil && !rotating && transformPreview != nil { return selectionBounds() }
+        if draft?.kind == .shape { return draft?.bounds }
+        return nil
+    }
+
     private func transformSelection(to point: CGPoint, from start: CGPoint) {
         guard let editor, let rect = selectionBounds(in: beforeDrag) else { return }
         guard point != start else { transformPreview = nil; return }
@@ -710,6 +721,11 @@ final class MacPDFEditingView: PDFView, NSTextViewDelegate {
             }
             delta = CGPoint(x: (center.x - fixed.x) * (sx - 1), y: (center.y - fixed.y) * (sy - 1))
                 .applying(CGAffineTransform(rotationAngle: rotation))
+        }
+        if liveSurface != nil && !rotating && resizeHandle == nil {
+            let step = moveStep
+            delta = CGPoint(x: (delta.x / step).rounded() * step, y: (delta.y / step).rounded() * step)
+            if delta == .zero { transformPreview = nil; return }
         }
         func transformed(_ p: CGPoint) -> CGPoint {
             let x = (p.x - center.x) * sx, y = (p.y - center.y) * sy
@@ -983,6 +999,19 @@ final class MacPDFEditingView: PDFView, NSTextViewDelegate {
             case "a": selectAll(nil)
             default: super.keyDown(with: event)
             }; return
+        }
+        if liveSurface != nil, !editor.selection.isEmpty, !editor.isTextEditing,
+           !moving, !rotating, let direction = [123: CGPoint(x: -1, y: 0), 124: CGPoint(x: 1, y: 0),
+               125: CGPoint(x: 0, y: -1), 126: CGPoint(x: 0, y: 1)][Int(event.keyCode)] {
+            beforeDrag = editor.objects
+            transformSelection(to: CGPoint(x: direction.x * moveStep, y: direction.y * moveStep), from: .zero)
+            if let preview = transformPreview {
+                editor.objects = preview
+                transformPreview = nil
+                editor.commitObjects(from: beforeDrag)
+                refreshAnnotations()
+            }
+            return
         }
         if event.keyCode == 51 || event.keyCode == 117 { editor.deleteSelected(); return }
         if event.keyCode == 53 {
