@@ -80,7 +80,7 @@ enum MacPortalSlideDestination: String, CaseIterable, Identifiable {
         if action == "detailPresented" {
             guard let entry = pending[id], entry.target == source,
                   let payload = entry.record["payload"] as? [String: Any],
-                  let kind = payload["kind"] as? String, kind == "linked" || kind == "reportLinkedDocument",
+                  let kind = payload["kind"] as? String, ["linked", "reportLinkedDocument", "reportAttachment"].contains(kind),
                   let targetView = sender.webView, let window = targetView.window,
                   let sourceView = model(entry.source)?.webView, sourceView.window === window,
                   let responder = window.firstResponder as? NSView, responder.isDescendant(of: sourceView) else { return }
