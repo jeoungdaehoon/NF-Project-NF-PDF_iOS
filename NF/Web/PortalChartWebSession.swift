@@ -165,18 +165,21 @@ enum PortalMarkdownEditorURL {
 
 #if os(macOS)
 @MainActor
-private final class PortalMarkdownFileDelivery: NSObject, WKScriptMessageHandlerWithReply {
+final class PortalMarkdownFileDelivery: NSObject, WKScriptMessageHandlerWithReply {
     private let viewerURL: URL
     private var picker: NSSharingServicePicker?
     private var savePending = false
 
-    init(viewerURL: URL) { self.viewerURL = viewerURL }
+    private let markupPortal: Bool
+    init(viewerURL: URL) { self.viewerURL = viewerURL; markupPortal = false }
+    init(markupPortalOrigin: URL) { viewerURL = markupPortalOrigin; markupPortal = true }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
         guard message.frameInfo.isMainFrame, let view = message.webView, let window = view.window, let current = view.url,
               current.scheme == "https", current.host == viewerURL.host,
-              (current.port ?? 443) == (viewerURL.port ?? 443), current.path == viewerURL.path,
+              (current.port ?? 443) == (viewerURL.port ?? 443),
+              markupPortal ? message.name == "NFMarkupFile" : current.path == viewerURL.path,
               message.frameInfo.securityOrigin.host == viewerURL.host,
               message.frameInfo.securityOrigin.protocol == "https",
               let body = message.body as? [String: Any], let name = body["name"] as? String,
@@ -185,7 +188,7 @@ private final class PortalMarkdownFileDelivery: NSObject, WKScriptMessageHandler
               ["pdf", "md", "html"].contains((name as NSString).pathExtension),
               let encoded = body["base64"] as? String, encoded.utf8.count <= 11_184_812,
               let data = Data(base64Encoded: encoded), !data.isEmpty else {
-            replyHandler(nil, "공유할 Markdown 파일을 확인하지 못했습니다."); return
+            replyHandler(nil, "공유할 파일을 확인하지 못했습니다."); return
         }
         if body["share"] as? Bool == true {
             do {

@@ -88,19 +88,25 @@ final class LiveDetailPDF: NSObject, WKScriptMessageHandlerWithReply {
     func intercept(_ action: WKNavigationAction, webView: WKWebView, origin: URL) -> Bool {
         guard action.sourceFrame.isMainFrame, let source = action.sourceFrame.request.url, let pageURL = webView.url,
               Self.isSameOrigin(source, origin), Self.isSameOrigin(pageURL, origin),
-              let url = action.request.url, DetailPDFWorkspace.matches(url, origin: origin),
-              URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(
-                .init(name: "download", value: "0")
-              ) == true else { return false }
+              let requestURL = action.request.url,
+              var components = URLComponents(url: requestURL, resolvingAgainstBaseURL: false) else { return false }
+
+        // Resolve the saved document key without allowing a preview to start an editing session.
+        let preview = requestURL.path.hasPrefix("/api/detail-pdf/") && requestURL.lastPathComponent == "markup-preview"
+        if preview {
+            components.percentEncodedPath = String(components.percentEncodedPath.dropLast("markup-preview".count)) + "detail.pdf"
+        }
+        guard let url = components.url, DetailPDFWorkspace.matches(url, origin: origin),
+              components.queryItems?.contains(.init(name: "download", value: "0")) == true else { return preview }
+        let background = components.queryItems?.first(where: { $0.name == "markupBackground" })?.value
+        if preview && background == nil { return true }
+        if let background, UUID(uuidString: background) == nil { return true }
 
         let parts = url.pathComponents
         guard parts.count == 6, parts[1] == "api", parts[2] == "detail-pdf",
               parts[4].range(of: #"^[a-zA-Z0-9_-]{1,120}$"#, options: .regularExpression) != nil else { return false }
         let noteID = parts[3] == "note" && pageURL.path == "/custom/" + parts[4] ? parts[4] : nil
 
-        let background = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
-            .first(where: { $0.name == "markupBackground" })?.value
-        if let background, UUID(uuidString: background) == nil { return true }
         pending?.cancel()
         pending = Task { [weak self, weak webView] in
             guard let self, let webView else { return }

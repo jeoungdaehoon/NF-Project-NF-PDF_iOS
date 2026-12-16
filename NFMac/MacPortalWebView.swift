@@ -132,6 +132,10 @@ struct MacPortalWebView: NSViewRepresentable {
         let controller = WKUserContentController()
         model.livePDFSurface.bridge = context.coordinator.liveDetailPDF
         controller.addScriptMessageHandler(context.coordinator.liveDetailPDF, contentWorld: .page, name: LiveDetailPDF.bridgeName)
+        if let origin = URL(string: MacPortalConfig.origin) {
+            controller.addScriptMessageHandler(PortalMarkdownFileDelivery(markupPortalOrigin: origin),
+                contentWorld: .page, name: "NFMarkupFile")
+        }
         controller.addScriptMessageHandler(context.coordinator.pdfLibrarySearch, contentWorld: .page, name: PortalPDFLibrarySearch.bridgeName)
         controller.addUserScript(WKUserScript(source: Self.slideConfigurationScript(model.slideRoutingConfiguration),
             injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -241,6 +245,7 @@ struct MacPortalWebView: NSViewRepresentable {
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
         coordinator.closePopupWindows()
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "NFMarkupFile", contentWorld: .page)
         coordinator.liveDetailPDF.reset()
         let controller = webView.configuration.userContentController
         [

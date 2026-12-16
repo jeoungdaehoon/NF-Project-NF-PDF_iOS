@@ -422,7 +422,11 @@ final class MacPDFEditingView: PDFView, NSTextViewDelegate {
         updateConnectionOverlay()
         if !moving, routeDrag == nil, let object = editor.selected, let page = document?.page(at: object.page) {
             let objectBounds = object.kind == .connector ? (MacPDFObjectRenderer.connectorPath(object, objects: editor.objects)?.boundingBoxOfPath ?? object.bounds) : object.bounds
-            let rect = convert(selectionBounds() ?? objectBounds, from: page).standardized
+            var rect = convert(selectionBounds() ?? objectBounds, from: page).standardized
+            // A straight connector can have zero area. Give its menu a visible anchor in view points.
+            if rect.isEmpty && !rect.isNull {
+                rect = rect.insetBy(dx: rect.width == 0 ? -1 : 0, dy: rect.height == 0 ? -1 : 0)
+            }
             let swiftRect = isFlipped ? rect : CGRect(x: rect.minX, y: bounds.height - rect.maxY, width: rect.width, height: rect.height)
             if editor.selectionViewRect != swiftRect { DispatchQueue.main.async { [weak editor] in if editor?.selectionViewRect != swiftRect { editor?.selectionViewRect = swiftRect } } }
         }

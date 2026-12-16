@@ -184,6 +184,11 @@ import SwiftUI
         gesture([view.convert(CGPoint(x: shapeObject.bounds.midX, y: shapeObject.bounds.midY), from: page)])
         try check(state.selection == [shapeObject.id] && state.menuVisible, "native object reselect opens bubble")
         try press("pdf.object.duplicate"); try check(state.objects.filter { $0.kind == .shape }.count == 2, "bubble duplicate action creates a shape copy")
+        let duplicate = state.selected
+        try press("pdf.object.more"); try press("pdf.object.back")
+        try check(duplicate != nil && state.objects.first == duplicate && state.selected == duplicate, "send shape behind without transforming it")
+        try press("pdf.object.more"); try press("pdf.object.front")
+        try check(state.objects.last == duplicate && state.selected == duplicate, "bring shape to front and retain selection")
         try press("pdf.object.delete"); try check(state.objects.filter { $0.kind == .shape }.count == 1, "bubble delete preserves original")
         try press("pdf.tool.text"); try press("pdf.add.text")
         try check(state.selected?.kind == .text && state.isTextEditing && !state.menuVisible, "text add opens the inline text editor")

@@ -70,6 +70,9 @@
     redo: 'm15 5 5 5-5 5m5-5H10q-7 0-7 7',
     minus: 'M4 12h16', plus: 'M4 12h16M12 4v16',
     settings: 'M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-6 0v6',
+    more: 'M4 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0M11 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0M18 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0',
+    front: 'M2 12l10 5 10-5M2 17l10 5 10-5M2 7l10-5 10 5-10 5zM7 7h10M10 5.5h4M10 8.5h4',
+    back: 'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5M5 16l7 3.5 7-3.5',
     list: 'M8 6h13M8 12h13M8 18h13M3 6h.1M3 12h.1M3 18h.1',
     dismiss: 'M6 6l12 12M6 18 18 6',
     trash: 'M3 6h18M8 6V3h8v3M5 6l1 15h12l1-15m-9 4v7m4-7v7',
@@ -167,6 +170,7 @@
       width: min(320px, calc(100% - 16px)); max-height: calc(100% - var(--nf-apple-pdf-popover-top, 49px) - 8px);
       overflow: auto; overscroll-behavior: contain; box-sizing: border-box; font-size: 13px; box-shadow: 0 8px 28px #0004;
     }
+    [data-apple-pdf-layers] { width: min(186px, calc(100% - 16px)); }
     [data-apple-pdf-popover] header, [data-apple-pdf-options] label {
       display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px;
     }
@@ -233,7 +237,8 @@
   const zoomLabel = element('span', { 'data-apple-pdf-zoom-label': '', 'aria-label': '마크업 배율' });
   const fileInput = element('input', { type: 'file', accept: 'image/*', hidden: '' });
   toolbar.append(toolScroll, toolActions, status, fileInput);
-  panel.append(toolbar, options, toolMenu, zoomLabel);
+  const layerMenu = element('div', { id: 'nf-apple-pdf-layers', 'data-apple-pdf-popover': '', 'data-apple-pdf-layers': '', 'data-popup-menu-list': '', role: 'region', 'aria-label': '쌓는 순서', hidden: '' });
+  panel.append(toolbar, options, toolMenu, layerMenu, zoomLabel);
 
   function button(icon, label, action, parent = toolScroll) {
     const node = element('button', { type: 'button', title: label, 'aria-label': label });
@@ -293,12 +298,17 @@
     toolButtons.set(key, node);
   }
   const remove = button('trash', '선택 주석 삭제', removeSelected);
+  const more = button('more', '더보기', () => togglePopover(layerMenu), toolActions);
+  more.setAttribute('aria-controls', layerMenu.id);
   const menuToggle = button('list', '도구 지원', () => togglePopover(toolMenu), toolActions);
   const settings = button('settings', '도구 상세 설정', () => togglePopover(options), toolActions);
   menuToggle.setAttribute('aria-controls', toolMenu.id);
   settings.setAttribute('aria-controls', options.id);
 
   function showPopover(popover = null) {
+    layerMenu.hidden = popover !== layerMenu;
+    if (!layerMenu.hidden) positionLayerMenu();
+    more.setAttribute('aria-expanded', String(!layerMenu.hidden));
     toolMenu.hidden = popover !== toolMenu;
     options.hidden = popover !== options;
     menuToggle.setAttribute('aria-expanded', String(!toolMenu.hidden));
@@ -319,6 +329,23 @@
     }, header);
     popover.append(header);
     return heading;
+  }
+  popoverHeader(layerMenu, '쌓는 순서', more);
+  for (const [icon, label] of [['front', '최상단'], ['back', '최하단']]) {
+    const row = button(icon, label, () => {
+      showPopover();
+      more.focus({ preventScroll: true });
+      const index = objects.findIndex(item => item.id === selected);
+      const front = icon === 'front';
+      if (gesture || index < 0 || index === (front ? objects.length - 1 : 0)) return;
+      const reordered = objects.slice();
+      const [item] = reordered.splice(index, 1);
+      if (front) reordered.push(item);
+      else reordered.unshift(item);
+      change(reordered);
+    }, layerMenu);
+    row.setAttribute('data-popup-menu-row', '');
+    row.append(document.createTextNode(label));
   }
   popoverHeader(toolMenu, '도구 지원', menuToggle);
   for (const [key, label] of supportedTools) {
@@ -413,7 +440,8 @@
     layer.toggleAttribute('data-hand', active === 'hand');
     undoButton.disabled = !previous.length;
     redoButton.disabled = !next.length;
-    remove.hidden = !selected;
+    remove.hidden = more.hidden = !selected;
+    if (!selected && !layerMenu.hidden) showPopover();
     minus.disabled = zoom <= 1;
     plus.disabled = zoom >= 4;
     zoomLabel.textContent = Math.round(zoom * 100) + '%';
@@ -549,6 +577,10 @@
     }
     positionWebControls();
   }
+  function positionLayerMenu() {
+    const offset = Math.max(0, toolbar.offsetWidth - layerMenu.offsetWidth);
+    layerMenu.style.left = toolbar.offsetLeft + offset + 'px';
+  }
   function positionWebControls() {
     const height = toolbar.offsetHeight;
     const frame = !detail && visibleBodyFrame();
@@ -563,6 +595,7 @@
       panel.style.setProperty('--nf-apple-pdf-note-right', document.documentElement.clientWidth - frame.right + 12 + 'px');
       panel.style.setProperty('--nf-apple-pdf-note-bottom', document.documentElement.clientHeight - frame.bottom + 12 + 'px');
     }
+    if (!layerMenu.hidden) positionLayerMenu();
   }
   if (useNativeEditor) listen(body, 'scroll', publishViewport, { passive: true });
   if (!detail) {
@@ -630,7 +663,7 @@
     return svg('rect', { ...paint, x, y, width: w, height: h, rx: object.shape === 'rounded' ? 10 : 0 });
   }
   function render() {
-    const nodes = [];
+    const nodes = [], outlines = [];
     for (const object of [...objects, ...transient]) {
       const node = renderObject(object);
       node.setAttribute('data-pdf-rendered', object.id);
@@ -643,17 +676,17 @@
       nodes.push(node);
       if (!documentMarker && (object.id === selected || object.id === connectorSource)) {
         const rect = box(object);
-        nodes.push(svg('rect', { x: rect.x - 4, y: rect.y - 4, width: rect.w + 8, height: rect.h + 8,
+        outlines.push(svg('rect', { x: rect.x - 4, y: rect.y - 4, width: rect.w + 8, height: rect.h + 8,
           fill: 'none', stroke: 'var(--theme-accent, #2563eb)', 'stroke-dasharray': '4 3', 'pointer-events': 'none' }));
         if (active === 'select' && object.id === selected && !['connector', 'document', 'link'].includes(object.kind)) {
           for (const [x, y] of resizeCorners(rect)) {
-            nodes.push(svg('rect', { x: x - 3, y: y - 3, width: 6, height: 6, fill: 'white',
+            outlines.push(svg('rect', { x: x - 3, y: y - 3, width: 6, height: 6, fill: 'white',
               stroke: 'var(--theme-accent, #2563eb)', 'pointer-events': 'none' }));
           }
         }
       }
     }
-    drawing.replaceChildren(...nodes);
+    drawing.replaceChildren(...nodes, ...outlines);
   }
   function refresh() { layout(); render(); updateTools(); }
 
@@ -1211,9 +1244,9 @@
   listen(document, 'keydown', event => {
     if (event.defaultPrevented || event.isComposing || dialog?.open) return;
     if (useNativeEditor) return;
-    if (event.key === 'Escape' && (!toolMenu.hidden || !options.hidden)) {
+    if (event.key === 'Escape' && (!toolMenu.hidden || !options.hidden || !layerMenu.hidden)) {
       event.preventDefault();
-      const toggle = toolMenu.hidden ? settings : menuToggle;
+      const toggle = !layerMenu.hidden ? more : toolMenu.hidden ? settings : menuToggle;
       showPopover();
       toggle.focus({ preventScroll: true });
       return;
@@ -1261,7 +1294,7 @@
   const changes = new MutationObserver(records => {
     if (!isAttached()) { void close(false); return; }
     if (records.some(record => !layer.contains(record.target) && !toolbar.contains(record.target) &&
-      !options.contains(record.target) && !toolMenu.contains(record.target) && !zoomLabel.contains(record.target))) scheduleLayout();
+      !options.contains(record.target) && !toolMenu.contains(record.target) && !layerMenu.contains(record.target) && !zoomLabel.contains(record.target))) scheduleLayout();
   });
   changes.observe(panel, { childList: true, subtree: true, characterData: true });
   const detach = new MutationObserver(() => { if (!isAttached()) void close(false); });
@@ -1294,6 +1327,7 @@
       toolbar.remove();
       options.remove();
       toolMenu.remove();
+      layerMenu.remove();
       zoomLabel.remove();
       for (const attr of ['data-apple-pdf-body', 'data-apple-pdf-zoom', 'data-apple-pdf-fixed-width', 'data-apple-pdf-positioned']) body.removeAttribute(attr);
       for (const name of ['--nf-apple-pdf-zoom', '--nf-apple-pdf-content-width', ...paddingEdges.map(edge => '--nf-apple-pdf-padding-' + edge)]) {

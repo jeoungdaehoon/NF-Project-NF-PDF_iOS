@@ -418,6 +418,10 @@ private struct PortalWebViewContent: UIViewRepresentable {
         /// JavaScript Bridge를 연결하기 위한 UserContentController 입니다.
         let userContentController = WKUserContentController()
         userContentController.addScriptMessageHandler(context.coordinator.liveDetailPDF, contentWorld: .page, name: LiveDetailPDF.bridgeName)
+        if let origin = URL(string: PortalConfig.portalOrigin) {
+            userContentController.addScriptMessageHandler(PortalMarkdownFileDelivery(markupPortalOrigin: origin),
+                contentWorld: .page, name: "NFMarkupFile")
+        }
         userContentController.addScriptMessageHandler(context.coordinator.pdfLibrarySearch, contentWorld: .page, name: PortalPDFLibrarySearch.bridgeName)
 #if !targetEnvironment(macCatalyst)
         userContentController.add(context.coordinator, name: "NFPortalWorkspace")
@@ -478,7 +482,7 @@ private struct PortalWebViewContent: UIViewRepresentable {
         webView.hideKeyboardAssistantBar()
         /// 기본 UserAgent를 보존한 상태에서 NF iOS 식별 값을 추가합니다.
         let defaultUserAgent = webView.value(forKey: "userAgent") as? String ?? ""
-        webView.customUserAgent = "\(defaultUserAgent) \(PortalConfig.userAgentSuffix) \(DetailPDFWorkspace.userAgentToken) NFHTMLAttachment/1"
+        webView.customUserAgent = "\(defaultUserAgent) \(PortalConfig.userAgentSuffix) \(DetailPDFWorkspace.userAgentToken) NFHTMLAttachment/1 NFMarkupPreview/1"
 #if targetEnvironment(macCatalyst)
         /// 저장된 Mac 전용 화면 배율과 데스크톱 탐색 상태를 연결합니다.
         webView.scrollView.showsHorizontalScrollIndicator = false
@@ -537,6 +541,7 @@ private struct PortalWebViewContent: UIViewRepresentable {
         - coordinator: WKWebView Coordinator 입니다.
      */
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "NFMarkupFile", contentWorld: .page)
         coordinator.liveDetailPDF.reset()
         webView.configuration.userContentController.removeScriptMessageHandler(forName: LiveDetailPDF.bridgeName, contentWorld: .page)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: PortalPDFLibrarySearch.bridgeName, contentWorld: .page)
