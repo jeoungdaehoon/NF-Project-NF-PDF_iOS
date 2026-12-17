@@ -6,18 +6,20 @@ enum MacPDFToolbarLayout {
     static let topInset: CGFloat = 4
     static let sideInset: CGFloat = 8
     static let bottomInset: CGFloat = 14
-    static let horizontalHeight: CGFloat = 52
+    static let horizontalHeight: CGFloat = 71
 
     static func availableSize(in viewport: CGSize, scale: CGFloat) -> CGSize {
         CGSize(width: max(1, viewport.width - 2 * sideInset) / scale,
                height: max(1, viewport.height - topInset - bottomInset) / scale)
     }
     // Zero means the default length. Keep the preference intact on narrow panes.
-    static func size(vertical: Bool, lengths: CGSize, available: CGSize) -> CGSize {
+    static func size(vertical: Bool, lengths: CGSize, available: CGSize, liveMarkup: Bool = false) -> CGSize {
         let length = vertical ? lengths.height : lengths.width
-        let preferred = length > 0 ? max(200, length) : (vertical ? 416 : 736)
+        // Live markup has two more tools and separate history, zoom and exit controls.
+        let defaultWidth: CGFloat = liveMarkup ? 1160 : 736
+        let preferred = length > 0 ? max(200, length) : (vertical ? 416 : defaultWidth)
         return vertical
-            ? CGSize(width: 58, height: min(preferred, available.height))
+            ? CGSize(width: 64, height: min(preferred, available.height))
             : CGSize(width: min(preferred, available.width), height: horizontalHeight)
     }
 
@@ -29,7 +31,7 @@ enum MacPDFToolbarLayout {
 
     static func optionsPanel(near toolbar: CGRect, in viewport: CGSize, vertical: Bool,
                              preferredHeight: CGFloat = 384) -> (frame: CGRect, alignment: Alignment) {
-        let inset: CGFloat = 8, gap: CGFloat = 8
+        let inset: CGFloat = 8, gap: CGFloat = 14
         let width = min(382, max(1, viewport.width - 2 * inset))
         let height = min(preferredHeight, max(1, viewport.height - 2 * inset))
         let left = toolbar.minX - gap - inset
@@ -78,7 +80,7 @@ private struct ToolbarScroller<Content: View>: View {
             let limit = max(0, extent - visible)
             let position = vertical ? -tools.minY : -tools.minX
             let stack = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-            let items = vertical ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+            let items = vertical ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
             ScrollViewReader { proxy in
                 stack {
                     if overflow {
@@ -132,13 +134,31 @@ struct MacPDFToolPaletteButton: View {
     var onOffValue = false
     let action: () -> Void
 
+    private var shortTitle: String {
+        switch toolID {
+        case "view": "이동"
+        case "document": "문서"
+        case "webLink": "링크"
+        case "shareScreen": "공유"
+        case "ruler": "자"
+        case "editBody": "본문"
+        default: title
+        }
+    }
+
     var body: some View {
-        MacPDFActionButton(title: "", symbol: symbol, identifier: "pdf.tool." + toolID, accessibilityTitle: title, action: action)
-            .frame(width: 32, height: 30)
-            .background(isSelected ? Color.accentColor.opacity(0.24) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        MacPDFActionButton(title: "", identifier: "pdf.tool." + toolID, accessibilityTitle: title, action: action)
+            .frame(width: 46, height: 55)
+            .background(isSelected ? PDFToolColors.selected : .clear, in: RoundedRectangle(cornerRadius: 7))
             .overlay {
+                VStack(spacing: 5) {
+                    Image(systemName: symbol).font(.system(size: 17)).frame(height: 19)
+                    Text(shortTitle).font(.system(size: 11, weight: isSelected ? .bold : .medium)).lineLimit(1)
+                }
+                .foregroundStyle(isSelected ? PDFToolColors.accent : PDFToolColors.soft)
+                .allowsHitTesting(false).accessibilityHidden(true)
                 if isSelected {
-                    RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor.opacity(0.65))
+                    RoundedRectangle(cornerRadius: 7).strokeBorder(PDFToolColors.accent.opacity(0.48))
                         .allowsHitTesting(false)
                 }
             }
@@ -168,7 +188,8 @@ struct MacPDFMovableToolbar<Content: View>: View {
     private var vertical: Bool { state.verticalToolbar }
     private func size(for lengths: CGSize) -> CGSize {
         MacPDFToolbarLayout.size(vertical: vertical, lengths: lengths,
-                                 available: MacPDFToolbarLayout.availableSize(in: viewport, scale: scale))
+                                 available: MacPDFToolbarLayout.availableSize(in: viewport, scale: scale),
+                                 liveMarkup: onExitMarkup != nil)
     }
     private var toolbarSize: CGSize { size(for: resize?.lengths ?? state.toolbarLengths) }
     private func bounded(_ offset: CGSize) -> CGSize {
@@ -192,8 +213,10 @@ struct MacPDFMovableToolbar<Content: View>: View {
         }
         .padding(8)
         .frame(width: toolbarSize.width, height: toolbarSize.height)
-        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.12), lineWidth: 1).allowsHitTesting(false))
+        .foregroundStyle(PDFToolColors.soft)
+        .tint(PDFToolColors.accent)
+        .background(PDFToolColors.bar, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(PDFToolColors.edge, lineWidth: 1).allowsHitTesting(false))
         .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
         .anchorPreference(key: MacPDFToolbarBounds.self, value: .bounds) { $0 }
         .scaleEffect(scale, anchor: .bottom)

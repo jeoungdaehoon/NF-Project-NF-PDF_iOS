@@ -6,6 +6,35 @@ import UIKit
 import PDFKit
 import SwiftUI
 
+/// Appearance-aware chrome shared by the native markup editors. Never recolor annotations.
+enum PDFToolColors {
+    private static func pair(_ day: UInt32, _ night: UInt32) -> Color {
+        #if os(macOS)
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let rgb = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? night : day
+            return NSColor(srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        })
+        #else
+        Color(uiColor: UIColor { traits in
+            let rgb = traits.userInterfaceStyle == .dark ? night : day
+            return UIColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        })
+        #endif
+    }
+
+    static let bar = pair(0xffffff, 0x202226)
+    static let panel = pair(0xffffff, 0x25272c)
+    static let ink = pair(0x20242c, 0xf1f2f5)
+    static let soft = pair(0x5b6370, 0xb4bac5)
+    static let edge = pair(0xe3e6ea, 0x3a3d43)
+    static let field = pair(0xeff1f5, 0x32353b)
+    static let preview = pair(0xf7f9fc, 0x1b1d21)
+    static let accent = pair(0x1264cd, 0x74adff)
+    static let selected = pair(0xdbe8f8, 0x313b4c)
+}
+
 struct PDFDocumentIcon: Identifiable {
     let id: String
     let label: String
@@ -298,7 +327,7 @@ struct PDFDocumentToolOptions: View {
         ("진분홍", 0xB91544), ("진보라", 0x642DC0), ("차콜", 0x374251),
     ]
 
-    private var tile: Color { .primary.opacity(0.07) }
+    private var tile: Color { PDFToolColors.field }
 
     var body: some View {
         let results = PDFDocumentIcon.matching(query)
@@ -309,7 +338,7 @@ struct PDFDocumentToolOptions: View {
                 PDFDocumentMarkerView(style: style, size: 34)
                 Rectangle().fill(style.lineColor).frame(width: 48, height: style.lineWidth)
             }
-                .frame(maxWidth: .infinity, minHeight: 74)
+                .frame(maxWidth: .infinity, minHeight: 82)
                 .pdfPreviewSurface()
                 .accessibilityLabel("선택한 문서 아이콘 미리보기")
             HStack {
@@ -422,10 +451,47 @@ extension View {
             Canvas { context, size in
                 for x in stride(from: CGFloat(7), to: size.width, by: 13) {
                     for y in stride(from: CGFloat(6), to: size.height, by: 13) {
-                        context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 1.5, height: 1.5)), with: .color(.secondary.opacity(0.22)))
+                        context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 1.5, height: 1.5)), with: .color(PDFToolColors.soft.opacity(0.19)))
                     }
                 }
-            }.background(Color.primary.opacity(0.055))
+            }.background(PDFToolColors.preview)
         }.clipShape(RoundedRectangle(cornerRadius: 9))
+    }
+}
+
+struct PDFToolColorLabel: View {
+    let title: String
+    let color: Color
+    @Environment(\.self) private var environment
+    var body: some View {
+        HStack(spacing: 8) {
+            let resolved = color.resolve(in: environment)
+            let clear = resolved.opacity == 0
+            RoundedRectangle(cornerRadius: 5)
+                .fill(clear ? PDFToolColors.preview : Color(.sRGB, red: Double(resolved.red), green: Double(resolved.green), blue: Double(resolved.blue)))
+                .overlay {
+                    if clear {
+                        Path { path in
+                            path.move(to: CGPoint(x: 2, y: 18))
+                            path.addLine(to: CGPoint(x: 22, y: 2))
+                        }.stroke(Color(red: 0.98, green: 0.41, blue: 0.37), lineWidth: 2)
+                    }
+                }
+                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.gray.opacity(0.4)))
+                .frame(width: 24, height: 20)
+            Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.down").font(.system(size: 11, weight: .medium))
+                .foregroundStyle(PDFToolColors.soft).frame(width: 14, height: 14)
+        }
+        .padding(.horizontal, 10)
+        #if os(macOS)
+        .frame(minHeight: 38)
+        #else
+        .frame(minHeight: 44)
+        #endif
+        .foregroundStyle(PDFToolColors.ink)
+        .background(PDFToolColors.field, in: RoundedRectangle(cornerRadius: 7))
+        .contentShape(Rectangle())
     }
 }

@@ -68,6 +68,13 @@ import SwiftUI
         state.verticalToolbar = false; state.toolbarScale = 1; state.toolbarOffset = .zero
         window.setContentSize(CGSize(width: 1100, height: 780)); pump(0.2)
         try press(findButton("pdf.tool.shape", in: host))
+        for target in ["stroke", "fill"] {
+            let well = try findButton("pdf.color." + target, in: host)
+            try check(well.frame.width > 130 && well.frame.height >= 38, "Color action must cover the full row")
+            try press(well)
+            try press(findButton("pdf.options.back", in: host))
+            try check(state.objects == originalObjects && state.undoCount == originalUndoCount, "Color navigation modified the document")
+        }
         try press(findButton("pdf.add.shape.rectangle", in: host))
         try check(state.objects.count == originalObjects.count + 1 && state.selected?.kind == .shape && state.optionsTool == nil,
                   "Rectangle insertion did not work from the in-view settings")

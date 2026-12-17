@@ -157,11 +157,11 @@ struct PortalPDFPreviewView: View {
     }
 
     /// 편집 도구는 원문·필기 색과 분리된 중립 표면을 사용합니다.
-    func pdfEditorPanelBackground(cornerRadius: CGFloat) -> some View {
+    func pdfEditorPanelBackground(cornerRadius: CGFloat, toolbar: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         return shape
-            .fill(portalTheme.surfaceColor)
-            .overlay(shape.strokeBorder(portalTheme.borderColor, lineWidth: 1))
+            .fill(toolbar ? PDFToolColors.bar : PDFToolColors.panel)
+            .overlay(shape.strokeBorder(toolbar ? PDFToolColors.edge : PDFToolColors.soft.opacity(0.29), lineWidth: 1))
             .clipShape(shape)
     }
     /// PDF 선택 시 로컬 파일 저장을 사용할지 여부입니다.

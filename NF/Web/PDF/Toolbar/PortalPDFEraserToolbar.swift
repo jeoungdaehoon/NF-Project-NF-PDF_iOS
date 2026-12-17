@@ -21,13 +21,13 @@ extension PortalPDFPreviewView {
                 optionHeader("지우개 설정", icon: "eraser") { isEraserOptionPresented = false }
                 Divider()
                 ZStack {
-                    Capsule().fill(portalTheme.accentColor).frame(height: 6).padding(.horizontal, 14)
+                    Capsule().fill(PDFToolColors.accent).frame(height: 6).padding(.horizontal, 14)
                     Circle()
-                        .fill(portalTheme.surfaceColor)
+                        .fill(PDFToolColors.preview)
                         .frame(width: eraserSize, height: eraserSize)
-                        .overlay(Circle().strokeBorder(portalTheme.accentColor, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
+                        .overlay(Circle().strokeBorder(PDFToolColors.accent, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
                 }
-                .frame(height: 70).pdfPreviewSurface()
+                .frame(height: 82).pdfPreviewSurface()
                 .accessibilityHidden(true)
                 HStack(spacing: 8) {
                     Text("크기").font(.caption)
@@ -35,7 +35,7 @@ extension PortalPDFPreviewView {
                         .accessibilityLabel("지우개 크기")
                     Text("\(Int(eraserSize.rounded())) pt")
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(portalTheme.mutedColor)
+                        .foregroundStyle(PDFToolColors.soft)
                         .fixedSize()
                 }
                 HStack(spacing: 5) {
@@ -45,7 +45,7 @@ extension PortalPDFPreviewView {
                         } label: {
                             Text("\(size)").font(.callout.monospacedDigit())
                                 .frame(maxWidth: .infinity, minHeight: 32)
-                                .background((Int(eraserSize) == size ? portalTheme.accentColor : portalTheme.mutedColor).opacity(0.16), in: RoundedRectangle(cornerRadius: 7))
+                                .background((Int(eraserSize) == size ? PDFToolColors.accent : PDFToolColors.soft).opacity(0.16), in: RoundedRectangle(cornerRadius: 7))
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(Int(eraserSize) == size ? [.isSelected] : [])
@@ -55,11 +55,11 @@ extension PortalPDFPreviewView {
             .padding(10)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .foregroundStyle(portalTheme.foregroundColor)
-        .tint(portalTheme.accentColor)
+        .foregroundStyle(PDFToolColors.ink)
+        .tint(PDFToolColors.accent)
         .frame(width: markupOptionPanelWidth, height: markupOptionPanelHeightForOrientation)
         .padding(.horizontal, 5)
-        .background(pdfEditorPanelBackground(cornerRadius: 14))
+        .background(pdfEditorPanelBackground(cornerRadius: 16))
         .accessibilityElement(children: .contain)
     }
 }

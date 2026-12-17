@@ -33,7 +33,7 @@ extension PortalPDFPreviewView {
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .frame(width: currentPenOptionPanelSize.width, height: currentPenOptionPanelSize.height)
         .padding(.horizontal, 5)
-        .background(pdfEditorPanelBackground(cornerRadius: 14))
+        .background(pdfEditorPanelBackground(cornerRadius: 16))
         .overlay(alignment: .topLeading) {
                     Button {
                         if penOptionPanelLocked, !penOptionPanelDetached {
@@ -57,7 +57,7 @@ extension PortalPDFPreviewView {
             } label: {
                 Image(systemName: penOptionPanelLocked ? "lock.fill" : "lock.open.fill")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(portalTheme.mutedColor)
+                    .foregroundStyle(PDFToolColors.soft)
                     .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }
@@ -84,7 +84,7 @@ extension PortalPDFPreviewView {
                 } label: {
                     Image(systemName: penOptionPanelScrollIsVertical ? "arrow.left.and.right" : "arrow.up.and.down")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(portalTheme.mutedColor)
+                        .foregroundStyle(PDFToolColors.soft)
                         .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
@@ -105,7 +105,7 @@ extension PortalPDFPreviewView {
         Image(systemName: "arrow.up.left.and.arrow.down.right")
             .font(.system(size: 16, weight: .medium))
             .frame(width: 24, height: 24)
-            .foregroundStyle(portalTheme.mutedColor)
+            .foregroundStyle(PDFToolColors.soft)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .global)
@@ -160,7 +160,7 @@ extension PortalPDFPreviewView {
     var penOptionPanelMoveHandle: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(portalTheme.borderColor)
+                .fill(PDFToolColors.edge)
                 .frame(width: penOptionPanelMoveHandleWidth, height: 4)
         }
             .frame(width: penOptionPanelMoveHandleWidth, height: 15)
@@ -235,7 +235,7 @@ extension PortalPDFPreviewView {
                             Button(kind.title) { neonKind = kind }
                                 .font(.caption)
                                 .buttonStyle(.bordered)
-                                .tint(neonKind == kind ? portalTheme.accentColor : portalTheme.foregroundColor)
+                                .tint(neonKind == kind ? PDFToolColors.accent : PDFToolColors.ink)
                                 .accessibilityAddTraits(neonKind == kind ? .isSelected : [])
                         }
                         Button("네온 전체 삭제", systemImage: "eraser") { neonClearRevision += 1 }
@@ -311,12 +311,12 @@ extension PortalPDFPreviewView {
                     in: selectedTool == .highlighter ? 18...48 : 0.3...8.0,
                     step: selectedTool == .highlighter ? 1 : 0.1
                 )
-                .tint(portalTheme.accentColor)
+                .tint(PDFToolColors.accent)
                 .accessibilityLabel("두께")
                 .onChange(of: editingPenLineWidth) { _, _ in updatePenColorEditingImmediately() }
                 Text(String(format: "%.1f pt", editingPenLineWidth))
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(portalTheme.mutedColor)
+                    .foregroundStyle(PDFToolColors.soft)
                     .fixedSize()
             }
 
@@ -369,7 +369,7 @@ extension PortalPDFPreviewView {
                             in: 0...2,
                             step: 0.05
                         )
-                        .tint(portalTheme.accentColor)
+                        .tint(PDFToolColors.accent)
                         .onChange(of: editingPenPressureStrength) { _, _ in
                             updatePenColorEditingImmediately()
                         }
@@ -383,8 +383,8 @@ extension PortalPDFPreviewView {
             }
             }
         }
-        .foregroundStyle(portalTheme.foregroundColor)
-        .tint(portalTheme.accentColor)
+        .foregroundStyle(PDFToolColors.ink)
+        .tint(PDFToolColors.accent)
         .padding(8)
     }
 
@@ -398,7 +398,7 @@ extension PortalPDFPreviewView {
             }
             .scrollIndicators(.hidden)
             .frame(width: penEditingPanelWidth, height: penEditingPanelHeight)
-            .background(pdfEditorPanelBackground(cornerRadius: 14))
+            .background(pdfEditorPanelBackground(cornerRadius: 16))
             .transition(.opacity.combined(with: .scale(scale: 0.82, anchor: .center)))
             .accessibilityElement(children: .contain)
             .accessibilityLabel("\(editingPenColor.title) 상세 편집")
@@ -427,15 +427,15 @@ extension PortalPDFPreviewView {
                         .frame(width: 28, height: 28)
                         .overlay {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .stroke(selectedPenColor == penColor ? portalTheme.foregroundColor : Color.clear, lineWidth: 3)
+                                .stroke(selectedPenColor == penColor ? PDFToolColors.ink : Color.clear, lineWidth: 3)
                         }
                         .overlay {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .stroke(portalTheme.borderColor, lineWidth: 1)
+                                .stroke(PDFToolColors.edge, lineWidth: 1)
                         }
                     Text(String(format: "%.1f", penLineWidth(for: penColor)))
                         .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(portalTheme.foregroundColor)
+                        .foregroundStyle(PDFToolColors.ink)
                 }
                 .frame(width: 32, height: 42, alignment: .center)
             }
@@ -452,7 +452,7 @@ extension PortalPDFPreviewView {
                     Text("추가")
                         .font(.system(size: 9, weight: .semibold))
                 }
-                .foregroundStyle(portalTheme.foregroundColor)
+                .foregroundStyle(PDFToolColors.ink)
                 .frame(width: 32, height: 42, alignment: .center)
             }
             .accessibilityLabel("컬러 추가")

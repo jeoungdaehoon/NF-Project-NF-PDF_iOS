@@ -11,6 +11,8 @@ struct MacPDFFontPicker: NSViewRepresentable {
         button.identifier = NSUserInterfaceItemIdentifier("pdf.text.font")
         button.setAccessibilityIdentifier("pdf.text.font")
         button.setAccessibilityLabel("글꼴")
+        // SwiftUI draws the row. AppKit still owns menu tracking and accessibility.
+        button.isTransparent = true
         button.refusesFirstResponder = true
         button.autoenablesItems = false
         button.target = context.coordinator

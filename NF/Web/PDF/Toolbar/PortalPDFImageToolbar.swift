@@ -54,8 +54,8 @@ extension PortalPDFPreviewView {
                     .font(.system(size: 9, weight: .semibold))
             }
             .frame(width: 58, height: 58)
-            .foregroundStyle(portalTheme.foregroundColor)
-            .background(portalTheme.foregroundColor.opacity(0.08))
+            .foregroundStyle(PDFToolColors.ink)
+            .background(PDFToolColors.ink.opacity(0.08))
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -94,7 +94,7 @@ extension PortalPDFPreviewView {
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .stroke(portalTheme.borderColor, lineWidth: 1)
+                        .stroke(PDFToolColors.edge, lineWidth: 1)
                 }
                 .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
@@ -107,7 +107,7 @@ extension PortalPDFPreviewView {
     var photoLibraryEmptyState: some View {
         if isPhotoLibraryLoading {
             ProgressView()
-                .tint(portalTheme.accentColor)
+                .tint(PDFToolColors.accent)
                 .frame(maxWidth: .infinity, minHeight: 40)
         } else {
             Text(photoLibraryMessage ?? "사진첩에 표시할 사진이 없습니다.")

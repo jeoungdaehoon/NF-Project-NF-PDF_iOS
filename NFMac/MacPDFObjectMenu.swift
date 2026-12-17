@@ -250,11 +250,13 @@ private struct ObjectMenuPointer: Shape {
 
 struct MacPDFPanelSurface: View {
     var radius: CGFloat = 10
+    var toolPalette = false
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius)
-        shape.fill(Color(nsColor: .windowBackgroundColor))
-            .overlay(shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
+        let edge = toolPalette ? PDFToolColors.soft.opacity(0.29) : Color(nsColor: .separatorColor)
+        shape.fill(toolPalette ? PDFToolColors.panel : Color(nsColor: .windowBackgroundColor))
+            .overlay(shape.strokeBorder(edge, lineWidth: 1))
     }
 }
 

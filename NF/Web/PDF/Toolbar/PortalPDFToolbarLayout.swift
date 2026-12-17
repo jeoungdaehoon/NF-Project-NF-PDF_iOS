@@ -432,7 +432,7 @@ extension PortalPDFPreviewView {
         guard isMarkupOptionPanelPresented else { return 0 }
         switch selectedTool {
         case .box, .text, .eraser, .image:
-            let desired: CGFloat = selectedTool == .box ? 320 : selectedTool == .eraser ? 222 : 246
+            let desired: CGFloat = selectedTool == .box ? 382 : selectedTool == .eraser ? 272 : 330
             let frame = currentMarkupToolbarFrame
             let space = isMarkupToolbarVertical ? markupToolbarContainerSize.height :
                 max(frame.minY, markupToolbarContainerSize.height - frame.maxY)
@@ -842,9 +842,9 @@ extension PortalPDFPreviewView {
         if selectedTool == .text || selectedTool == .box || selectedTool == .eraser || selectedTool == .image {
             if isMarkupToolbarVertical {
                 let left = shouldPlaceMarkupPanelOnLeft(in: markupToolbarContainerSize)
-                return min(340, max(140, markupPanelAvailableContentWidth(onLeft: left, in: markupToolbarContainerSize)))
+                return min(372, max(140, markupPanelAvailableContentWidth(onLeft: left, in: markupToolbarContainerSize)))
             }
-            return max(140, min(340, markupOptionPanelContentWidth))
+            return max(140, min(372, markupOptionPanelContentWidth))
         }
         if !isMarkupToolbarVertical && selectedTool.isInkTool {
             return max(180, min(340, markupOptionPanelContentWidth))
