@@ -53,6 +53,9 @@ struct PortalPDFPageEditDocument: Codable {
         var lineWidth: Double
         var lineCapRawValue: Int32
         var lineJoinRawValue: Int32
+        var stickerVisible: Bool?
+        var stickerRoundness: Double?
+        var stickerPattern: PDFStickerPattern?
     }
 
     struct PressureFragment: Codable, Equatable {
@@ -364,7 +367,10 @@ struct PortalPDFPageEditDocument: Codable {
                 colorRGBA: annotation.color.portalRGBA,
                 lineWidth: Double(annotation.border?.lineWidth ?? 1),
                 lineCapRawValue: paths.first?.lineCapStyle.rawValue ?? CGLineCap.round.rawValue,
-                lineJoinRawValue: paths.first?.lineJoinStyle.rawValue ?? CGLineJoin.round.rawValue
+                lineJoinRawValue: paths.first?.lineJoinStyle.rawValue ?? CGLineJoin.round.rawValue,
+                stickerVisible: annotation.userName == "NFSticker" ? annotation.color.cgColor.alpha > 0 : nil,
+                stickerRoundness: annotation.userName == "NFSticker" ? PDFStickerPattern.metadata(annotation.contents).roundness : nil,
+                stickerPattern: annotation.userName == "NFSticker" ? PDFStickerPattern.metadata(annotation.contents).pattern : nil
             ),
             connector: PortalPDFConnectorRecord(annotation: annotation)
         )
@@ -393,6 +399,11 @@ private extension PortalPDFPageEditDocument.Object {
             guard !allBounds.isNull else { return nil }
             annotation.bounds = allBounds
             annotation.color = UIColor.portalColor(rgba: ink.colorRGBA) ?? .black
+            if let visible = ink.stickerVisible {
+                annotation.userName = "NFSticker"
+                annotation.contents = (ink.stickerPattern ?? .flower).metadata(roundness: ink.stickerRoundness ?? PDFStickerTape.defaultRoundness)
+                annotation.color = annotation.color.withAlphaComponent(visible ? 1 : 0)
+            }
             let border = PDFBorder()
             border.lineWidth = ink.lineWidth
             annotation.border = border

@@ -630,6 +630,7 @@ extension PortalPDFKitView: Equatable {
  한 프레임 사이에 수집된 coalesced touch 좌표를 모두 전달하는 전용 제스처입니다.
  */
 final class PortalPDFPenGestureRecognizer: UIGestureRecognizer {
+    private(set) var shiftPressed = false
     /// 현재 이벤트에서 수집한 PDFView 좌표계 터치 지점입니다.
     private(set) var sampledLocations: [CGPoint] = []
     /// 현재 이벤트에서 수집한 터치 압력값입니다. 좌표 배열과 같은 순서로 유지합니다.
@@ -657,6 +658,7 @@ final class PortalPDFPenGestureRecognizer: UIGestureRecognizer {
         }
         trackedTouch = touch
         let samples = samples(for: touch, event: event, in: view)
+        shiftPressed = event.modifierFlags.contains(.shift)
         sampledLocations = samples.locations
         sampledPressures = samples.pressures
         state = .began
@@ -667,6 +669,7 @@ final class PortalPDFPenGestureRecognizer: UIGestureRecognizer {
               touches.contains(where: { $0 === trackedTouch }),
               let view else { return }
         let samples = samples(for: trackedTouch, event: event, in: view)
+        shiftPressed = event.modifierFlags.contains(.shift)
         sampledLocations = samples.locations
         sampledPressures = samples.pressures
         state = .changed
@@ -677,6 +680,7 @@ final class PortalPDFPenGestureRecognizer: UIGestureRecognizer {
               touches.contains(where: { $0 === trackedTouch }),
               let view else { return }
         let samples = samples(for: trackedTouch, event: event, in: view)
+        shiftPressed = event.modifierFlags.contains(.shift)
         sampledLocations = samples.locations
         sampledPressures = samples.pressures
         state = .ended
@@ -1127,6 +1131,7 @@ final class PortalPDFInkOverlayView: PortalPDFTextOverlayView {
     private struct Stroke {
         enum Rendering {
             case stroke(lineWidth: CGFloat, lineCap: CGLineCap, lineJoin: CGLineJoin)
+            case sticker(width: CGFloat, roundness: Double, pattern: PDFStickerPattern)
             case fill
         }
 
@@ -1771,6 +1776,7 @@ final class PortalPDFInkOverlayView: PortalPDFTextOverlayView {
         for (displayIndex, annotation) in page.annotations.enumerated()
         where PortalPDFInkDisplaySuppression.isSuppressed(annotation) {
             if annotation.isPortalInkAnnotation {
+                if annotation.userName == "NFSticker", annotation.color.cgColor.alpha == 0 { continue }
                 let lineWidth = max(0, annotation.border?.lineWidth ?? 1) * pageUnitScale
                 for path in annotation.paths ?? [] {
                     var localToPage = CGAffineTransform(
@@ -1787,7 +1793,10 @@ final class PortalPDFInkOverlayView: PortalPDFTextOverlayView {
                     updatedStrokes.append(Stroke(
                         path: overlayPath,
                         color: annotation.color.cgColor,
-                        rendering: .stroke(
+                        rendering: annotation.userName == "NFSticker"
+                            ? .sticker(width: lineWidth, roundness: PDFStickerPattern.metadata(annotation.contents).roundness,
+                                       pattern: PDFStickerPattern.metadata(annotation.contents).pattern)
+                            : .stroke(
                             lineWidth: lineWidth,
                             lineCap: path.lineCapStyle,
                             lineJoin: path.lineJoinStyle
@@ -1858,6 +1867,11 @@ final class PortalPDFInkOverlayView: PortalPDFTextOverlayView {
             // 반투명 하이라이터도 두 레이어가 겹쳐 잠시 진해지지 않습니다.
             shapeLayer.isHidden = rasterReady != nil
             switch stroke.rendering {
+            case .sticker(let width, let roundness, _):
+                shapeLayer.fillColor = UIColor.clear.cgColor
+                shapeLayer.strokeColor = stroke.color
+                shapeLayer.lineWidth = width
+                shapeLayer.lineCap = roundness > 50 ? .round : .butt
             case .stroke(let lineWidth, let lineCap, let lineJoin):
                 shapeLayer.fillColor = UIColor.clear.cgColor
                 shapeLayer.strokeColor = stroke.color
@@ -1883,6 +1897,9 @@ final class PortalPDFInkOverlayView: PortalPDFTextOverlayView {
             CATransaction.setDisableActions(true)
             pageContentLayer.addSublayer(shapeLayer)
             CATransaction.commit()
+            if case .sticker = stroke.rendering, rasterReady == nil {
+                rasterizeStrokeLayer(shapeLayer, scale: shapeLayer.rasterizationScale)
+            }
             if let rasterReady {
                 rasterizeStrokeLayer(
                     shapeLayer,
@@ -1925,6 +1942,9 @@ final class PortalPDFInkOverlayView: PortalPDFTextOverlayView {
                 let context = rendererContext.cgContext
                 context.addPath(path)
                 switch rendering {
+                case .sticker(let width, let roundness, let pattern):
+                    context.beginPath()
+                    PDFStickerTape.draw(in: context, path: path, color: color, width: width, roundness: roundness, pattern: pattern)
                 case .stroke(let lineWidth, let lineCap, let lineJoin):
                     context.setFillColor(UIColor.clear.cgColor)
                     context.setStrokeColor(color)
@@ -2027,6 +2047,7 @@ final class PortalPDFInkOverlayView: PortalPDFTextOverlayView {
             case .ink:
                 guard let ink = object.ink,
                       let color = UIColor.portalColor(rgba: ink.colorRGBA) else { continue }
+                if ink.stickerVisible == false { continue }
                 let lineWidth = max(0, ink.lineWidth) * pageUnitScale
                 for savedPath in ink.paths {
                     var transform = pageToOverlay
@@ -2034,7 +2055,10 @@ final class PortalPDFInkOverlayView: PortalPDFTextOverlayView {
                     updatedStrokes.append(Stroke(
                         path: overlayPath,
                         color: color.cgColor,
-                        rendering: .stroke(
+                        rendering: ink.stickerVisible == true
+                            ? .sticker(width: lineWidth, roundness: ink.stickerRoundness ?? PDFStickerTape.defaultRoundness,
+                                       pattern: ink.stickerPattern ?? .flower)
+                            : .stroke(
                             lineWidth: lineWidth,
                             lineCap: CGLineCap(rawValue: ink.lineCapRawValue) ?? .round,
                             lineJoin: CGLineJoin(rawValue: ink.lineJoinRawValue) ?? .round
@@ -2992,6 +3016,9 @@ extension PortalPDFKitView {
         var activePenPath: UIBezierPath?
         /// 압력 반응 펜을 선분별 annotation으로 저장하기 위한 Page 좌표 목록입니다.
         var activePenPagePoints: [CGPoint] = []
+        private var straightHold: DispatchWorkItem?
+        private var holdAnchor: CGPoint?
+        private var straightInk = false
         /// 압력 반응 펜을 그리는 동안 화면에 동일한 굵기 변화를 표시하기 위한 PDFView 좌표 목록입니다.
         var activePenViewPoints: [CGPoint] = []
         /// 압력 반응 펜을 선분별 annotation으로 저장하기 위한 정규화 압력 목록입니다.
@@ -4124,7 +4151,7 @@ extension PortalPDFKitView {
             if tool == .handwriting {
                 // iPad 손글씨는 기존 손가락 필기 동작을 그대로 사용합니다.
                 penDrawingGesture?.requiredTouchType = .direct
-            } else if (tool == .pen || tool == .highlighter || tool == .neon), UIDevice.current.userInterfaceIdiom == .pad {
+            } else if (tool == .pen || tool == .highlighter || tool == .sticker || tool == .neon), UIDevice.current.userInterfaceIdiom == .pad {
                 // iPad 팬슬 모드는 Apple Pencil 입력만 경로로 받습니다.
                 penDrawingGesture?.requiredTouchType = .pencil
             } else {
@@ -5252,7 +5279,7 @@ extension PortalPDFKitView {
                 }
             case .text:
                 handleTextTransformGesture(recognizer.state, page: page, point: pagePoint)
-            case .handwriting, .pen, .highlighter, .neon, .eraser, .view:
+            case .handwriting, .pen, .highlighter, .sticker, .neon, .eraser, .view:
                 break
             }
         }
@@ -5351,7 +5378,7 @@ extension PortalPDFKitView {
                 onActivateShapeTool()
             case .text:
                 onActivateTextTool()
-            case .view, .handwriting, .pen, .highlighter, .neon, .eraser, .lasso:
+            case .view, .handwriting, .pen, .highlighter, .sticker, .neon, .eraser, .lasso:
                 break
             }
         }
@@ -7284,6 +7311,58 @@ extension PortalPDFKitView {
         }
 
         /// 펜 전용 Gesture가 전달한 coalesced touch 지점을 하나의 연속 경로로 누적합니다.
+        private func straightenInk() {
+            guard let first = activePenViewPoints.first, let last = activePenViewPoints.last,
+                  let start = activePenPagePoints.first, let end = activePenPagePoints.last,
+                  let p0 = activePenPressures.first, let p1 = activePenPressures.last else { return }
+            straightInk = true
+            activePenViewPoints = [first, last]
+            activePenPagePoints = [start, end]
+            activePenPressures = [p0, p1]
+            activePenPath?.removeAllPoints()
+            activePenPath?.move(to: start)
+            activePenPath?.addLine(to: end)
+            activePenOverlayPath?.removeAllPoints()
+            activePenOverlayPath?.move(to: first)
+            activePenOverlayPath?.addLine(to: last)
+            flushActivePenOverlayRefresh()
+        }
+
+        private func updateStraightInk(_ recognizer: PortalPDFPenGestureRecognizer) {
+            guard selectedTool != .neon || neonKind == .line,
+                  let first = activePenViewPoints.first, let last = activePenViewPoints.last else { return }
+            if recognizer.shiftPressed { straightInk = true }
+            if straightInk {
+                if activePenViewPoints.count > 1 { straightenInk() }
+                return
+            }
+            if let anchor = holdAnchor, hypot(anchor.x-last.x, anchor.y-last.y) <= 4 { return }
+            straightHold?.cancel()
+            guard hypot(first.x-last.x, first.y-last.y) >= 6, recognizer.state != .ended else { return }
+            holdAnchor = last
+            let work = DispatchWorkItem { [weak self] in self?.straightenInk() }
+            straightHold = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(500), execute: work)
+        }
+
+        private func toggleSticker(on page: PDFPage) -> Bool {
+            guard selectedTool == .sticker, let point = activePenPagePoints.first,
+                  let start = activePenViewPoints.first,
+                  activePenViewPoints.allSatisfy({ hypot($0.x-start.x, $0.y-start.y) <= 4 }) else { return false }
+            for item in page.annotations.reversed() where item.userName == "NFSticker" {
+                let local = CGPoint(x: point.x-item.bounds.minX, y: point.y-item.bounds.minY)
+                let width = (item.border?.lineWidth ?? 32) + 4
+                guard item.paths?.contains(where: {
+                    $0.cgPath.copy(strokingWithWidth: width, lineCap: .round, lineJoin: .round, miterLimit: 1).contains(local)
+                }) == true else { continue }
+                item.color = item.color.withAlphaComponent(item.color.cgColor.alpha > 0 ? 0 : 1)
+                resetActiveDrawing()
+                onDocumentChanged(changedPages: [page])
+                return true
+            }
+            return false
+        }
+
         @objc private func handlePenDrawing(_ recognizer: PortalPDFPenGestureRecognizer) {
             guard selectedTool.isInkTool, let pdfView else { return }
             let viewPoints = recognizer.sampledLocations
@@ -7319,10 +7398,12 @@ extension PortalPDFKitView {
                     to: page,
                     in: pdfView
                 )
+                updateStraightInk(recognizer)
                 flushActivePenOverlayRefresh()
             case .changed:
                 guard let page = activePenPage else { return }
                 appendPenSamples(viewPoints, pressures: viewPressures, to: page, in: pdfView)
+                updateStraightInk(recognizer)
                 if penType == .pressure {
                     scheduleActivePenOverlayRefresh()
                 }
@@ -7343,6 +7424,11 @@ extension PortalPDFKitView {
                 if penType != .pressure {
                     rebuildStandardPenPaths()
                 }
+                if toggleSticker(on: page) {
+                    performPendingPencilDoubleTapIfNeeded()
+                    return
+                }
+                updateStraightInk(recognizer)
                 let pointCountBeforeDot = activePenPagePoints.count
                 ensureVisibleDotIfNeeded(pagePath: pagePath)
                 var completedAnnotation: PDFAnnotation?
@@ -9107,7 +9193,7 @@ extension PortalPDFKitView {
                 overlayLayer.shadowRadius = max(5, penLineWidth * currentPDFScaleFactor * 2.4)
                 overlayLayer.shadowOffset = .zero
             } else {
-                overlayLayer.strokeColor = penColor.cgColor
+                overlayLayer.strokeColor = (selectedTool == .sticker ? penColor.withAlphaComponent(1) : penColor).cgColor
                 overlayLayer.shadowOpacity = 0
                 overlayLayer.shadowRadius = 0
             }
@@ -9409,13 +9495,20 @@ extension PortalPDFKitView {
             let lineCapStyle = selectedTool == .highlighter ? highlighterCap.lineCapStyle : CGLineCap.round
             smoothedPath.lineCapStyle = lineCapStyle
             smoothedPath.lineJoinStyle = .round
-            let annotationBounds = smoothedPath.bounds.insetBy(dx: -10, dy: -10)
+            let padding = max(10, (lineWidth ?? penLineWidth) / 2 + 2)
+            let annotationBounds = smoothedPath.bounds.insetBy(dx: -padding, dy: -padding)
             guard annotationBounds.width > 1 || annotationBounds.height > 1 else { return nil }
             let localPath = smoothedPath.translatedBy(dx: -annotationBounds.minX, dy: -annotationBounds.minY)
             localPath.lineCapStyle = lineCapStyle
             localPath.lineJoinStyle = .round
             let annotation = PDFAnnotation(bounds: annotationBounds, forType: .ink, withProperties: nil)
-            annotation.color = penColor
+            annotation.color = selectedTool == .sticker ? penColor.withAlphaComponent(1) : penColor
+            if selectedTool == .sticker {
+                annotation.userName = "NFSticker"
+                let roundness = UserDefaults.standard.object(forKey: "nf.pdf.sticker.roundness") as? Double
+                let pattern = UserDefaults.standard.string(forKey: "nf.pdf.sticker.pattern").flatMap(PDFStickerPattern.init(rawValue:)) ?? .flower
+                annotation.contents = pattern.metadata(roundness: roundness ?? PDFStickerTape.defaultRoundness)
+            }
             annotation.shouldDisplay = true
             annotation.shouldPrint = true
             let border = PDFBorder()
@@ -10245,6 +10338,10 @@ extension PortalPDFKitView {
          - Date: 2026.07.30
          */
         func resetActiveDrawing(keepingInkOverlayLayers: Bool = false) {
+            straightHold?.cancel()
+            straightHold = nil
+            holdAnchor = nil
+            straightInk = false
             stopActivePenOverlayRefresh()
             if !keepingInkOverlayLayers {
                 activePenOverlayLayer?.removeFromSuperlayer()

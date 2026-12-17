@@ -477,11 +477,11 @@ private struct MacPortalWorkspace: View {
                     },
                     paneBounds: isSplit ? paneFrames[remotePDFPane] : nil,
                     containerBounds: isSplit ? (paneFrames[remotePDFPane] ?? .zero) : nil
-                )
+                ).accentColor(remotePDFPane == .secondary ? secondary.themeAccent : primary.themeAccent)
             }
         }
         .sheet(isPresented: $isPDFLibraryPresented, onDismiss: refreshPDFLibraryState) {
-            MacPDFLibraryView(onSelectAttachment: openLibraryAttachment)
+            MacPDFLibraryView(onSelectAttachment: openLibraryAttachment).accentColor(primary.themeAccent)
                 .frame(minWidth: 820, minHeight: 620)
         }
         .overlay {
@@ -490,7 +490,7 @@ private struct MacPortalWorkspace: View {
                     let container = MacPDFSlidePanelLayout.containerFrame(paneBounds: isSplit ? paneFrames[.secondary] : nil, availableSize: geometry.size)
                     let frame = MacPDFSlidePanelLayout.frame(preferredWidth: nil, availableSize: container.size)
                         .offsetBy(dx: container.minX, dy: container.minY)
-                    MacPDFLibraryView(onRequestClose: dismissSearchPDFLibrary, onSelectDocument: openSearchPDF, onSelectAttachment: openLibraryAttachment)
+                    MacPDFLibraryView(onRequestClose: dismissSearchPDFLibrary, onSelectDocument: openSearchPDF, onSelectAttachment: openLibraryAttachment).accentColor(primary.themeAccent)
                         .frame(width: frame.width, height: frame.height)
                         .background(Color(nsColor: .windowBackgroundColor))
                         .clipped()
@@ -932,7 +932,7 @@ private struct MacPortalPane: View {
             // can cover them without resizing either the breadcrumb or document.
             portalWebView
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(alignment: .topLeading) { MacPDFLiveEditor(surface: model.livePDFSurface) }
+                .overlay(alignment: .topLeading) { MacPDFLiveEditor(surface: model.livePDFSurface).accentColor(model.themeAccent) }
         }
         .background(model.themeBackground)
         // NSSplitView applies the title-bar safe area to each arranged pane.

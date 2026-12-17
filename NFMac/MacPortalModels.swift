@@ -169,6 +169,7 @@ final class MacPortalBrowserModel: ObservableObject {
         didSet { defaults.set(sidebarHidden, forKey: sidebarKey) }
     }
     @Published var themeBackground = Color(nsColor: .windowBackgroundColor)
+    @Published var themeAccent = Color(nsColor: .controlAccentColor)
     @Published var themeForeground = Color(nsColor: .labelColor)
     @Published private(set) var localPDFDocumentCount = 0
     let livePDFSurface = MacPDFLiveSurface()
@@ -483,7 +484,10 @@ final class MacPortalBrowserModel: ObservableObject {
         webView.evaluateJavaScript("window.__nfMacSetSidebarContentInset && window.__nfMacSetSidebarContentInset(\(enabled));")
     }
 
-    func updateTheme(background: String?, foreground: String?) {
+    func updateTheme(background: String?, foreground: String?, accent: String? = nil) {
+        if let accent, let color = NSColor(cssColor: accent) {
+            themeAccent = Color(nsColor: color)
+        }
         if let background, let color = NSColor(cssColor: background) {
             themeBackground = Color(nsColor: color)
         }
@@ -582,6 +586,12 @@ final class MacPortalBrowserModel: ObservableObject {
 
 private extension NSColor {
     convenience init?(cssColor: String) {
+        let text = cssColor.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.count == 7, text.first == "#", let hex = UInt32(text.dropFirst(), radix: 16) {
+            self.init(srgbRed: CGFloat(hex >> 16)/255, green: CGFloat(hex >> 8 & 255)/255,
+                      blue: CGFloat(hex & 255)/255, alpha: 1)
+            return
+        }
         let values = cssColor
             .replacingOccurrences(of: "rgba(", with: "")
             .replacingOccurrences(of: "rgb(", with: "")

@@ -228,21 +228,9 @@ extension PortalPDFPreviewView {
     /// 펜 팔레트와 선택 컬러의 값·두께 변경을 한 화면에서 제공하는 편집 콘텐츠입니다.
     var pdfPenEditorContent: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if selectedTool == .neon {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
-                        ForEach(PortalPDFNeonKind.allCases) { kind in
-                            Button(kind.title) { neonKind = kind }
-                                .font(.caption)
-                                .buttonStyle(.bordered)
-                                .tint(neonKind == kind ? PDFToolColors.accent : PDFToolColors.ink)
-                                .accessibilityAddTraits(neonKind == kind ? .isSelected : [])
-                        }
-                        Button("네온 전체 삭제", systemImage: "eraser") { neonClearRevision += 1 }
-                            .buttonStyle(.borderless)
-                            .font(.caption)
-                    }
-                }
+            if selectedTool == .neon && editingPenColor == nil {
+                neonModeSelector
+                clearNeonButton
             }
             if penOptionPanelScrollIsVertical {
                 VStack(alignment: .center, spacing: 4) {
@@ -278,18 +266,42 @@ extension PortalPDFPreviewView {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private var neonModeSelector: some View {
+        HStack(spacing: 2) {
+            ForEach(PortalPDFNeonKind.allCases) { kind in
+                Button { neonKind = kind } label: {
+                    Text(kind.title).font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .background(neonKind == kind ? PDFToolColors.ink.opacity(0.12) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 7))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(neonKind == kind ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(PDFToolColors.soft.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var clearNeonButton: some View {
+        Button("네온 전체 삭제", systemImage: "trash") { neonClearRevision += 1 }
+            .buttonStyle(.plain).frame(minHeight: 38)
+    }
+
     /// 세로 편집창에서 컬러 팔레트 오른쪽에 표시할 컬러·두께·타입 상세 편집입니다.
     func pdfPenEditingDetails(for editingPenColor: PortalPDFPenColor) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            optionHeader(selectedTool == .highlighter ? "형광펜 설정" : selectedTool == .neon ? "네온 설정" : selectedTool == .handwriting ? "손글씨 설정" : "펜 설정", icon: "pencil.tip") {
+            optionHeader(selectedTool.title + " 설정", icon: selectedTool.systemImageName) {
                 self.editingPenColor = nil
             }
             Divider()
             ZStack {
-                if selectedTool == .neon && neonKind != .line {
-                    Image(systemName: neonKind == .box ? "rectangle" : "arrow.right")
-                        .font(.system(size: 32, weight: editingPenLineWidth > 4 ? .bold : .regular))
-                        .foregroundStyle(editingPenColorValue)
+                if selectedTool == .sticker {
+                    PDFStickerSample(color: editingPenColorValue, width: editingPenLineWidth, roundness: stickerRoundness, pattern: stickerPattern)
+                        .frame(height: 82)
+                } else if selectedTool == .neon {
+                    PDFNeonSample(kind: neonKind.rawValue, color: editingPenColorValue,
+                                  width: editingPenLineWidth, rounded: true).frame(height: 80)
                 } else {
                     RoundedRectangle(cornerRadius: selectedTool == .highlighter && selectedHighlighterCap == .soft ? 3 : 24)
                         .fill(editingPenColorValue)
@@ -301,15 +313,19 @@ extension PortalPDFPreviewView {
             .pdfPreviewSurface()
             .accessibilityHidden(true)
 
-            ColorPicker("색상", selection: $editingPenColorValue, supportsOpacity: true)
+            if selectedTool == .neon { neonModeSelector }
+            if selectedTool == .sticker {
+                PDFStickerPatternPicker(selection: $stickerPattern, color: editingPenColorValue)
+            }
+            ColorPicker(selectedTool == .sticker ? "스티커 색상" : "선 색상", selection: $editingPenColorValue, supportsOpacity: selectedTool != .sticker)
                 .onChange(of: editingPenColorValue) { _, _ in updatePenColorEditingImmediately() }
 
             HStack(spacing: 8) {
                 Text("두께").font(.caption)
                 Slider(
                     value: $editingPenLineWidth,
-                    in: selectedTool == .highlighter ? 18...48 : 0.3...8.0,
-                    step: selectedTool == .highlighter ? 1 : 0.1
+                    in: selectedTool == .sticker ? 12...80 : selectedTool == .highlighter ? 18...48 : 0.3...8.0,
+                    step: selectedTool == .sticker || selectedTool == .highlighter ? 1 : 0.1
                 )
                 .tint(PDFToolColors.accent)
                 .accessibilityLabel("두께")
@@ -320,6 +336,14 @@ extension PortalPDFPreviewView {
                     .fixedSize()
             }
 
+            if selectedTool == .neon { clearNeonButton }
+            else if selectedTool == .sticker {
+                HStack {
+                    Text("모서리 둥글기").font(.caption)
+                    Slider(value: $stickerRoundness, in: 0...100, step: 1).accessibilityLabel("모서리 둥글기")
+                    Text("\(Int(stickerRoundness))%").font(.caption.monospacedDigit())
+                }
+            } else {
             DisclosureGroup(selectedTool == .highlighter ? "선 끝" : "필압·팬슬 타입") {
             if selectedTool == .highlighter {
                 VStack(alignment: .leading, spacing: 4) {
@@ -382,6 +406,7 @@ extension PortalPDFPreviewView {
                 }
             }
             }
+            }
         }
         .foregroundStyle(PDFToolColors.ink)
         .tint(PDFToolColors.accent)
@@ -433,7 +458,7 @@ extension PortalPDFPreviewView {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .stroke(PDFToolColors.edge, lineWidth: 1)
                         }
-                    Text(String(format: "%.1f", penLineWidth(for: penColor)))
+                    Text(String(format: "%.1f", selectedTool == .sticker ? CGFloat(stickerLineWidthRaw) : penLineWidth(for: penColor)))
                         .font(.system(size: 9, weight: .semibold, design: .monospaced))
                         .foregroundStyle(PDFToolColors.ink)
                 }
@@ -462,6 +487,7 @@ extension PortalPDFPreviewView {
 
     /// 현재 선택된 팔레트 색상을 PDF 주석에 적용할 실제 펜 색상으로 반환합니다.
     var activePenColor: Color {
+        if selectedTool == .sticker { return displayColor(for: selectedPenColor) }
         if selectedTool == .highlighter {
             return highlighterColor(for: selectedPenColor)
         }
@@ -470,14 +496,15 @@ extension PortalPDFPreviewView {
 
     /// 형광펜은 일반 펜보다 넓은 반투명 선으로 표시합니다.
     var activePenLineWidth: CGFloat {
-        selectedTool == .highlighter
+        if selectedTool == .sticker { return CGFloat(stickerLineWidthRaw) }
+        return selectedTool == .highlighter
             ? highlighterLineWidth(for: selectedPenColor)
             : selectedPenLineWidth
     }
 
     /// 형광펜은 압력에 따른 분할 저장이 아닌 단일 고정 굵기 선으로 처리합니다.
     var activePenType: PortalPDFPenType {
-        selectedTool == .highlighter || selectedTool == .neon ? .fixed : selectedPenType
+        selectedTool == .sticker || selectedTool == .highlighter || selectedTool == .neon ? .fixed : selectedPenType
     }
 
     /// 현재 선택 컬러에 저장된 압력 반응 강도를 실제 펜 입력에 적용합니다.
@@ -488,7 +515,13 @@ extension PortalPDFPreviewView {
 
     /// 팔레트 원에 표시할 사용자 지정 색상을 반환합니다.
     func displayColor(for penColor: PortalPDFPenColor) -> Color {
-        selectedTool == .highlighter
+        if selectedTool == .sticker {
+            let index = penColors.firstIndex(of: penColor) ?? 0
+            let rgb = PDFStickerTape.palette[index % PDFStickerTape.palette.count]
+            return customStickerColors[penColor.id] ?? Color(.sRGB, red: Double(rgb >> 16)/255,
+                green: Double(rgb >> 8 & 255)/255, blue: Double(rgb & 255)/255)
+        }
+        return selectedTool == .highlighter
             ? highlighterColor(for: penColor)
             : basePenColor(for: penColor)
     }
@@ -552,10 +585,8 @@ extension PortalPDFPreviewView {
     func beginPenColorEditing(_ penColor: PortalPDFPenColor) {
         selectedPenColor = penColor
         editingPenColor = penColor
-        editingPenColorValue = selectedTool == .highlighter
-            ? highlighterColor(for: penColor)
-            : basePenColor(for: penColor)
-        editingPenLineWidth = selectedTool == .highlighter
+        editingPenColorValue = displayColor(for: penColor)
+        editingPenLineWidth = selectedTool == .sticker ? CGFloat(stickerLineWidthRaw) : selectedTool == .highlighter
             ? highlighterLineWidth(for: penColor)
             : penLineWidth(for: penColor)
         editingPenPressureStrength = penPressureStrength(for: penColor)
@@ -564,6 +595,12 @@ extension PortalPDFPreviewView {
     /// 컬러 팝업 또는 두께 슬라이더 조작 즉시 현재 편집 컬러에 값을 반영합니다.
     func updatePenColorEditingImmediately() {
         guard let editingPenColor else { return }
+        if selectedTool == .sticker {
+            stickerLineWidthRaw = Double(editingPenLineWidth)
+            customStickerColors[editingPenColor.id] = editingPenColorValue
+            selectedPenColor = editingPenColor
+            return
+        }
         if selectedTool == .highlighter {
             customizedHighlighterColors[editingPenColor.id] = editingPenColorValue
             customizedHighlighterLineWidths[editingPenColor.id] = max(18, editingPenLineWidth)

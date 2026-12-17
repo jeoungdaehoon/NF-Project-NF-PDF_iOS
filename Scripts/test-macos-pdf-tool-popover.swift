@@ -52,6 +52,17 @@ import SwiftUI
                     try check(state.optionsTool == state.tool, "Options did not open after selecting \(tool)")
                     try check(tool == .connector ? state.connectorEnabled : state.tool == tool, "Tool selection failed: \(tool)")
                     try check(app.windows.allSatisfy { !$0.isVisible || $0 === window }, "Tool \(tool) created an extra window")
+                    if tool == .sticker && !vertical && width == 1100 {
+                        try check(PDFStickerPattern.allCases.count == 8, "Sticker choices")
+                        let original = state.style
+                        for pattern in PDFStickerPattern.allCases {
+                            try press(findButton("pdf.sticker." + pattern.rawValue, in: host))
+                            try check(state.style.stickerPattern == pattern && state.style.stroke == original.stroke, "Sticker " + pattern.rawValue)
+                            let restored = PDFStickerPattern.metadata(pattern.metadata(roundness: 63))
+                            try check(restored.pattern == pattern && restored.roundness == 63, "Sticker metadata")
+                        }
+                        try press(findButton("pdf.sticker.character", in: host))
+                    }
                     let close = try findButton("pdf.toolOptions.close", in: host)
                     let closeCenter = close.convert(CGPoint(x: close.bounds.midX, y: close.bounds.midY), to: canvas)
                     try check(canvas.bounds.contains(closeCenter), "Settings are outside the PDF canvas: \(closeCenter)")
@@ -96,6 +107,38 @@ import SwiftUI
                     && state.selected?.style.fontName == nextFont && canvas.activeTextView != nil,
                   "Text insertion did not use the chosen font and open the inline editor")
         try check(app.windows.allSatisfy { !$0.isVisible || $0 === window }, "Insertion opened a separate window")
+        canvas.finishTextEditing()
+        let center = CGPoint(x: canvas.bounds.midX, y: canvas.bounds.midY)
+        func stroke(_ type: NSEvent.EventType, _ dx: CGFloat, _ dy: CGFloat, shift: Bool = false) {
+            let point = CGPoint(x: center.x + dx, y: center.y + dy)
+            let event = NSEvent.mouseEvent(with: type, location: canvas.convert(point, to: nil),
+                modifierFlags: shift ? [.shift] : [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 0.6)!
+            switch type {
+            case .leftMouseDown: canvas.mouseDown(with: event)
+            case .leftMouseDragged: canvas.mouseDragged(with: event)
+            default: canvas.mouseUp(with: event)
+            }
+        }
+        for tool in [MacPDFTool.pen, .highlighter, .sticker] {
+            state.selectTool(tool)
+            stroke(.leftMouseDown, -80, 0, shift: true)
+            stroke(.leftMouseDragged, 0, 40, shift: true)
+            stroke(.leftMouseDragged, 80, 0, shift: true)
+            stroke(.leftMouseUp, 80, 0, shift: true)
+            try check(state.objects.last?.points.count == 2, "Shift stroke failed for " + tool.rawValue)
+        }
+        let covered = state.objects
+        try check(covered.last?.style.stickerPattern == .character, "Sticker selection lost")
+        let restoredStyle = try JSONDecoder().decode(MacPDFStyle.self, from: JSONEncoder().encode(state.style))
+        try check(restoredStyle.stickerPattern == .character, "Sticker style round trip")
+        try check(covered.last?.stickerVisible == true && covered.last?.style.stroke.a == 1, "Sticker opacity")
+        for visible in [false, true] {
+            stroke(.leftMouseDown, 0, 0)
+            stroke(.leftMouseUp, 0, 0)
+            try check(state.objects.last?.stickerVisible == visible && state.objects.dropLast() == covered.dropLast(), "Sticker toggle")
+        }
+        print("PASS: Shift strokes and reversible sticker")
         print("PASS: \(checks) embedded tool panel checks, lazy font selection, and shape/text insertion")
     }
     @MainActor static func check(_ condition: Bool, _ message: String) throws {

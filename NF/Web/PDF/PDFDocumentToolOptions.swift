@@ -31,8 +31,8 @@ enum PDFToolColors {
     static let edge = pair(0xe3e6ea, 0x3a3d43)
     static let field = pair(0xeff1f5, 0x32353b)
     static let preview = pair(0xf7f9fc, 0x1b1d21)
-    static let accent = pair(0x1264cd, 0x74adff)
-    static let selected = pair(0xdbe8f8, 0x313b4c)
+    static let accent = Color.accentColor
+    static let selected = Color.accentColor.opacity(0.16)
 }
 
 struct PDFDocumentIcon: Identifiable {
@@ -493,5 +493,311 @@ struct PDFToolColorLabel: View {
         .foregroundStyle(PDFToolColors.ink)
         .background(PDFToolColors.field, in: RoundedRectangle(cornerRadius: 7))
         .contentShape(Rectangle())
+    }
+}
+
+struct PDFNeonSample: View {
+    let kind: String
+    let color: Color
+    let width: CGFloat
+    let rounded: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            let x = (size.width - min(size.width, 300)) / 2
+            context.translateBy(x: x, y: (size.height - 80) / 2)
+            context.scaleBy(x: min(1, size.width / 300), y: 1)
+            var path = Path()
+            switch kind {
+            case "box":
+                path.addRect(CGRect(x: 78, y: 18, width: 144, height: 44))
+            case "arrow":
+                path.move(to: CGPoint(x: 65, y: 40))
+                path.addLine(to: CGPoint(x: 235, y: 40))
+                path.move(to: CGPoint(x: 213, y: 21))
+                path.addLine(to: CGPoint(x: 235, y: 40))
+                path.addLine(to: CGPoint(x: 213, y: 59))
+            default:
+                path.move(to: CGPoint(x: 48, y: 52))
+                path.addCurve(to: CGPoint(x: 252, y: 23), control1: CGPoint(x: 120, y: 6), control2: CGPoint(x: 160, y: 72))
+            }
+            context.addFilter(.shadow(color: color, radius: 4))
+            context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: min(14, max(0.5, width)),
+                                                                        lineCap: rounded ? .round : .butt, lineJoin: .round))
+        }
+    }
+}
+
+nonisolated enum PDFStickerPattern: String, CaseIterable, Codable, Sendable {
+    case flower, heart, star, character, fruit, check, ribbon, solid
+
+    var title: String {
+        switch self {
+        case .flower: "플라워"
+        case .heart: "하트"
+        case .star: "스타"
+        case .character: "캐릭터"
+        case .fruit: "과일"
+        case .check: "체크"
+        case .ribbon: "리본"
+        case .solid: "기본"
+        }
+    }
+
+    // Earlier ink annotations stored just the numeric radius.
+    static func metadata(_ contents: String?) -> (roundness: Double, pattern: Self) {
+        let fields = (contents ?? "").split(separator: "|", maxSplits: 1)
+        let radius = fields.first.flatMap { Double($0) } ?? PDFStickerTape.defaultRoundness
+        return (radius, fields.count == 2 ? Self(rawValue: String(fields[1])) ?? .flower : .flower)
+    }
+
+    func metadata(roundness: Double) -> String {
+        self == .flower ? String(roundness) : String(roundness) + "|" + rawValue
+    }
+}
+
+/// The solid stroke always covers the document. Only the printed decoration uses alpha.
+nonisolated enum PDFStickerTape {
+    static let palette: [UInt32] = [0xf29db5, 0xf6b18c, 0xf2cc72, 0x78cdb0, 0x83bfee, 0xb49ae8, 0x8290c8]
+    static let defaultRoundness = 40.0
+
+    private static let tiles: [PDFStickerPattern: CGImage] = {
+        var tiles = [PDFStickerPattern: CGImage]()
+        for pattern in PDFStickerPattern.allCases where pattern != .solid {
+            tiles[pattern] = printTile(pattern)
+        }
+        return tiles
+    }()
+
+    private static func printTile(_ pattern: PDFStickerPattern) -> CGImage? {
+        guard let c = CGContext(data: nil, width: 240, height: 120, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        c.scaleBy(x: 4, y: 4)
+        func color(_ rgb: UInt32, _ alpha: CGFloat = 1) {
+            c.setFillColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: alpha)
+        }
+        func dot(_ rgb: UInt32, _ x: CGFloat, _ y: CGFloat, _ rx: CGFloat, _ ry: CGFloat? = nil) {
+            color(rgb)
+            let h = ry ?? rx
+            c.fillEllipse(in: CGRect(x: x-rx, y: y-h, width: rx*2, height: h*2))
+        }
+        func polygon(_ rgb: UInt32, _ xy: [CGFloat], _ alpha: CGFloat = 1) {
+            color(rgb, alpha)
+            c.move(to: CGPoint(x: xy[0], y: xy[1]))
+            for i in stride(from: 2, to: xy.count, by: 2) {
+                c.addLine(to: CGPoint(x: xy[i], y: xy[i+1]))
+            }
+            c.closePath()
+            c.fillPath()
+        }
+        switch pattern {
+        case .flower:
+            dot(0xfffaf5, 16.8, 15, 2.65)
+            dot(0xfffaf5, 14.9, 18.29, 2.65)
+            dot(0xfffaf5, 11.1, 18.29, 2.65)
+            dot(0xfffaf5, 9.2, 15, 2.65)
+            dot(0xfffaf5, 11.1, 11.71, 2.65)
+            dot(0xfffaf5, 14.9, 11.71, 2.65)
+            dot(0xffba4a, 13, 15, 2.45)
+            polygon(0xfffaf5, [40, 7, 41, 11, 45, 12, 41, 13, 40, 17, 39, 13, 35, 12, 39, 11])
+            polygon(0xfffaf5, [29, 21, 30, 23, 32, 24, 30, 25, 29, 27, 28, 25, 26, 24, 28, 23])
+            dot(0xfffaf5, 28, 6, 1.5)
+            dot(0xfffaf5, 52, 21, 1.8)
+            dot(0xfffaf5, 3, 25, 1.2)
+        case .heart:
+            dot(0xfff9ef, 11.16, 14, 4.8)
+            dot(0xfff9ef, 18.84, 14, 4.8)
+            polygon(0xfff9ef, [6.984, 16.4, 23.016, 16.4, 15, 24.08])
+            dot(0xdb4168, 40.92, 14, 3.85)
+            dot(0xdb4168, 47.08, 14, 3.85)
+            polygon(0xdb4168, [37.5705, 15.925, 50.4295, 15.925, 44, 22.085])
+            dot(0xff88a4, 10, 13, 1.45)
+            dot(0xfff9ef, 30, 7, 1.6)
+            dot(0xfff9ef, 53, 23, 1.45)
+            dot(0xfff9ef, 3, 21, 1.2)
+        case .star:
+            polygon(0xffda58, [14, 5, 16.9, 11, 23.5, 11.9, 18.7, 16.5, 19.9, 23.1, 14, 19.9, 8.1, 23.1, 9.3, 16.5, 4.5, 11.9, 11.1, 11])
+            polygon(0xfffaf3, [42, 6, 44.3, 10.8, 49.6, 11.5, 45.7, 15.2, 46.7, 20.5, 42, 17.9, 37.3, 20.5, 38.3, 15.2, 34.4, 11.5, 39.7, 10.8])
+            polygon(0xfffaf3, [29, 2, 30, 6, 34, 7, 30, 8, 29, 12, 28, 8, 24, 7, 28, 6])
+            dot(0xfffaf3, 29, 22, 1.4)
+            dot(0xfffaf3, 54, 5, 1.25)
+            dot(0xfffaf3, 55, 21, 2)
+        case .character:
+            dot(0xae653d, 9, 10, 4.2)
+            dot(0xae653d, 21, 10, 4.2)
+            dot(0xeaa467, 15, 16, 10, 8.6)
+            dot(0xfff1d9, 15, 19, 4, 3)
+            dot(0xfffbf5, 41, 10, 3, 7.8)
+            dot(0xfffbf5, 49, 10, 3, 7.8)
+            dot(0xff99ae, 41, 9, 1.15, 4.6)
+            dot(0xff99ae, 49, 9, 1.15, 4.6)
+            dot(0xfffbf5, 45, 18, 9.4, 7.6)
+            dot(0x4b3033, 11.3, 15, 1.15)
+            dot(0x4b3033, 18.7, 15, 1.15)
+            dot(0x4b3033, 15, 17.2, 1.5, 1.05)
+            dot(0xff8198, 9, 17.6, 1.65, 1)
+            dot(0xff8198, 21, 17.6, 1.65, 1)
+            dot(0x4b3033, 41.3, 17, 1.15)
+            dot(0x4b3033, 48.7, 17, 1.15)
+            dot(0x4b3033, 45, 19.2, 1.5, 1.05)
+            dot(0xff8198, 39, 19.6, 1.65, 1)
+            dot(0xff8198, 51, 19.6, 1.65, 1)
+            dot(0xfffaf5, 30, 7, 1.5)
+            dot(0xfffaf5, 57, 23, 1.5)
+        case .fruit:
+            dot(0xfb475a, 14, 15, 8.8, 7.4)
+            polygon(0xfb475a, [6, 18, 22, 18, 16, 25, 12, 25])
+            polygon(0x258758, [14, 12, 7, 9, 12, 8, 10, 4, 15, 7, 19, 4, 17, 8, 22, 9, 16, 12])
+            dot(0xfff2b3, 10, 14, 0.8, 1.2)
+            dot(0xfff2b3, 17, 14, 0.8, 1.2)
+            dot(0xfff2b3, 14, 17, 0.8, 1.2)
+            dot(0xfff2b3, 9, 18, 0.8, 1.2)
+            dot(0xfff2b3, 18, 19, 0.8, 1.2)
+            dot(0xfff2b3, 13, 21, 0.8, 1.2)
+            polygon(0x258758, [37, 18, 45, 5, 47, 5, 52, 19, 50, 19, 46, 8, 39, 19])
+            dot(0x258758, 41, 6, 5, 2.2)
+            dot(0xd32053, 38, 19, 5.7)
+            dot(0xfd385c, 51, 19, 5.8)
+            dot(0xfffaf5, 36, 17, 1.4)
+            dot(0xfffaf5, 49, 17, 1.4)
+            dot(0xfffaf5, 27, 8, 1.6)
+            dot(0xfffaf5, 26, 23, 1.2)
+        case .check:
+            polygon(0xffffff, [0, 0, 7.5, 0, 7.5, 30, 0, 30], 0.38)
+            polygon(0xffffff, [15, 0, 22.5, 0, 22.5, 30, 15, 30], 0.38)
+            polygon(0xffffff, [30, 0, 37.5, 0, 37.5, 30, 30, 30], 0.38)
+            polygon(0xffffff, [45, 0, 52.5, 0, 52.5, 30, 45, 30], 0.38)
+            polygon(0xffffff, [0, 0, 60, 0, 60, 7.5, 0, 7.5], 0.38)
+            polygon(0xffffff, [0, 15, 60, 15, 60, 22.5, 0, 22.5], 0.38)
+        case .ribbon:
+            for i in 0..<12 {
+                let x = 2.5 + CGFloat(i) * 5
+                dot(0xfff9f2, x, 2, 2.6)
+                dot(0xfff9f2, x, 28, 2.6)
+            }
+            polygon(0xd9406c, [15, 14, 7, 8, 4, 9, 4, 17, 7, 18, 12, 16, 8, 23, 13, 22, 15, 17, 17, 22, 22, 23, 18, 16, 23, 18, 26, 17, 26, 9, 23, 8])
+            dot(0xff97ae, 15, 14, 2.7)
+            polygon(0xfff9f2, [45, 14, 37, 8, 34, 9, 34, 17, 37, 18, 42, 16, 38, 23, 43, 22, 45, 17, 47, 22, 52, 23, 48, 16, 53, 18, 56, 17, 56, 9, 53, 8])
+            dot(0xff97ae, 45, 14, 2.7)
+        case .solid: return nil
+        }
+        return c.makeImage()
+    }
+
+    static func draw(in c: CGContext, path: CGPath, color: CGColor, width: CGFloat, roundness: Double, pattern: PDFStickerPattern) {
+        guard let solid = color.copy(alpha: 1), let ends = tangents(path) else { return }
+        c.saveGState()
+        defer { c.restoreGState() }
+        c.setStrokeColor(solid)
+        c.setFillColor(solid)
+        c.setLineDash(phase: 0, lengths: [])
+        c.setLineWidth(width)
+        c.setLineCap(.butt)
+        c.setLineJoin(.round)
+        c.addPath(path)
+        c.strokePath()
+        let radius = width * min(100, max(0, roundness)) / 200
+        if radius > 0 {
+            let rect = CGRect(x: -radius, y: -width/2, width: radius*2, height: width)
+            for (p,q) in ends {
+                c.saveGState()
+                c.translateBy(x: p.x, y: p.y)
+                c.rotate(by: atan2(q.y-p.y, q.x-p.x))
+                c.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+                c.fillPath()
+                c.restoreGState()
+            }
+        }
+        guard pattern != .solid, let tile = tiles[pattern] else { return }
+        c.addPath(path)
+        c.replacePathWithStrokedPath()
+        c.clip()
+        let h = min(36, max(15, width * 0.92))
+        let origin = ends[0].0
+        c.draw(tile, in: CGRect(x: origin.x, y: origin.y-h/2, width: h*2, height: h), byTiling: true)
+    }
+
+    /// Use the first and last non-zero tangents, including curved Apple Pencil paths.
+    private static func tangents(_ path: CGPath) -> [(CGPoint, CGPoint)]? {
+        var first: CGPoint?, second: CGPoint?, beforeLast: CGPoint?, last: CGPoint?
+        path.applyWithBlock { element in
+            let item = element.pointee
+            let count = item.type == .addCurveToPoint ? 3 : item.type == .addQuadCurveToPoint ? 2 : item.type == .closeSubpath ? 0 : 1
+            for i in 0..<count {
+                let point = item.points[i]
+                if point == last { continue }
+                if first == nil { first = point } else if second == nil { second = point }
+                beforeLast = last
+                last = point
+            }
+        }
+        guard let first, let last else { return nil }
+        return [(first, second ?? last), (last, beforeLast ?? first)]
+    }
+}
+
+struct PDFStickerSample: View {
+    let color: Color
+    let width: CGFloat
+    let roundness: Double
+    let pattern: PDFStickerPattern
+    var compact = false
+    var body: some View {
+        Canvas { graphics, size in
+            let path = CGMutablePath()
+            let inset = compact ? CGFloat(5) : min(size.width/3, max(28, width/2 + 5))
+            path.move(to: CGPoint(x: inset, y: size.height/2))
+            path.addLine(to: CGPoint(x: size.width-inset, y: size.height/2))
+            #if os(macOS)
+            let base = NSColor(color).cgColor
+            #else
+            let base = UIColor(color).cgColor
+            #endif
+            graphics.withCGContext {
+                PDFStickerTape.draw(in: $0, path: path, color: base, width: min(width, size.height-4), roundness: roundness, pattern: pattern)
+            }
+        }
+    }
+}
+
+
+struct PDFStickerPatternPicker: View {
+    @Binding var selection: PDFStickerPattern
+    let color: Color
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+            ForEach(PDFStickerPattern.allCases, id: \.self) { pattern in
+                let active = selection == pattern
+                let label = VStack(spacing: 3) {
+                    PDFStickerSample(color: color, width: 20, roundness: 40, pattern: pattern, compact: true)
+                        .frame(height: 24)
+                    Text(pattern.title).font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                }
+                .padding(.horizontal, 3).padding(.vertical, 5)
+                .foregroundStyle(active ? PDFToolColors.accent : PDFToolColors.ink)
+                .background(active ? PDFToolColors.selected : PDFToolColors.field, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(active ? PDFToolColors.accent : .clear))
+                .contentShape(Rectangle())
+                #if os(macOS)
+                label.accessibilityHidden(true).overlay {
+                    MacPDFActionButton(title: "", identifier: "pdf.sticker." + pattern.rawValue,
+                                       accessibilityTitle: pattern.title + (active ? " 선택됨" : "")) {
+                        selection = pattern
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                #else
+                Button { selection = pattern } label: { label }
+                .buttonStyle(.plain)
+                .accessibilityLabel(pattern.title)
+                .accessibilityAddTraits(active ? .isSelected : [])
+                .accessibilityIdentifier("pdf.sticker." + pattern.rawValue)
+                #endif
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("스티커 종류")
     }
 }

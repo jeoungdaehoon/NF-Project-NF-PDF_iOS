@@ -293,6 +293,8 @@ struct MacPortalWebView: NSViewRepresentable {
             self.onFocus = onFocus
             self.onSidebarNavigate = onSidebarNavigate
             super.init()
+            liveDetailPDF.syncData = MacPDFLiveSurface.syncData
+            liveDetailPDF.applySync = MacPDFLiveSurface.applySync
             liveDetailPDF.backgroundTiles = MacPDFLiveSurface.backgroundTiles
             liveDetailPDF.openNativeEditor = { [weak self] directory, legacy in
                 try self?.model.livePDFSurface.open(directory: directory, legacy: legacy)
@@ -842,7 +844,8 @@ struct MacPortalWebView: NSViewRepresentable {
                 model.updatePageTitles(from: record["navigationTitles"] as? [[String: Any]] ?? [])
                 model.updateTheme(
                     background: record["background"] as? String,
-                    foreground: record["foreground"] as? String
+                    foreground: record["foreground"] as? String,
+                    accent: record["accent"] as? String
                 )
             case "NFPortalIOSGoogleLogin":
                 model.onGoogleLogin?()
@@ -1401,7 +1404,8 @@ struct MacPortalWebView: NSViewRepresentable {
                 var breadcrumbRecords = breadcrumbs();
                 renderBreadcrumbBar(breadcrumbRecords);
                 var resolvedNavigationTitles = navigationTitles();
-                var signature = location.href + '|' + title + '|' + resolvedNavigationTitles.map(function(item) {
+                var accent = style.getPropertyValue('--detail-animation-color').trim();
+                var signature = location.href + '|' + accent + '|' + style.backgroundColor + '|' + style.color + '|' + title + '|' + resolvedNavigationTitles.map(function(item) {
                     return item.url + '=' + item.title;
                 }).join(';');
                 if (signature === lastSignature && delay !== 0) return;
@@ -1412,7 +1416,8 @@ struct MacPortalWebView: NSViewRepresentable {
                     breadcrumbs: breadcrumbRecords,
                     navigationTitles: resolvedNavigationTitles,
                     background: style.backgroundColor,
-                    foreground: style.color
+                    foreground: style.color,
+                    accent: accent
                 });
             }, typeof delay === 'number' ? delay : 100);
         };
@@ -1445,6 +1450,8 @@ struct MacPortalWebView: NSViewRepresentable {
             window.__nfMacNotifyNavigation(60);
         }
         function installNavigationObserver() {
+            new MutationObserver(function() { window.__nfMacNotifyNavigation(60); })
+                .observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class', 'data-portal-theme'] });
             // The large project editor is outside these two small navigation trees.
             // Watch only their replacement boundaries so document rendering cannot
             // trigger a scan of every inserted chart cell.

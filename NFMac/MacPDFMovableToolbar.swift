@@ -16,7 +16,7 @@ enum MacPDFToolbarLayout {
     static func size(vertical: Bool, lengths: CGSize, available: CGSize, liveMarkup: Bool = false) -> CGSize {
         let length = vertical ? lengths.height : lengths.width
         // Live markup has two more tools and separate history, zoom and exit controls.
-        let defaultWidth: CGFloat = liveMarkup ? 1160 : 736
+        let defaultWidth: CGFloat = liveMarkup ? 1208 : 736
         let preferred = length > 0 ? max(200, length) : (vertical ? 416 : defaultWidth)
         return vertical
             ? CGSize(width: 64, height: min(preferred, available.height))

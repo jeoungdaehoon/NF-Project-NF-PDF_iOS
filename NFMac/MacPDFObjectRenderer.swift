@@ -163,7 +163,11 @@ enum MacPDFObjectRenderer {
     }
     static func draw(_ object: MacPDFObject, objects: [MacPDFObject], context: CGContext) {
         context.saveGState(); defer { context.restoreGState() }
-        let style = object.style
+        guard object.stickerVisible != false else { return }
+        var style = object.style
+        if object.stickerVisible == true {
+            style.stroke.a = 1; style.dashed = false; style.pressure = false
+        }
         context.setStrokeColor(style.stroke.color.cgColor); context.setFillColor(style.fill.color.cgColor)
         context.setLineWidth(style.width); context.setLineCap(style.roundCap ? .round : .butt); context.setLineJoin(.round)
         if style.dashed { context.setLineDash(phase: 0, lengths: [style.width * 3, style.width * 2]) }
@@ -174,6 +178,15 @@ enum MacPDFObjectRenderer {
         switch object.kind {
         case .ink:
             context.setStrokeColor(style.stroke.color.cgColor)
+            if object.stickerVisible == true, object.points.count > 1, let first = object.points.first {
+                let path = CGMutablePath()
+                path.move(to: first.cgPoint)
+                for point in object.points.dropFirst() { path.addLine(to: point.cgPoint) }
+                PDFStickerTape.draw(in: context, path: path, color: style.stroke.color.cgColor, width: style.width,
+                                    roundness: style.stickerRoundness ?? PDFStickerTape.defaultRoundness,
+                                    pattern: style.stickerPattern ?? .flower)
+                return
+            }
             if object.isTransient, let first = object.points.first {
                 let path = CGMutablePath(); path.move(to: first.cgPoint); object.points.dropFirst().forEach { path.addLine(to: $0.cgPoint) }
                 if object.neonType == .arrow, let end = object.points.last {

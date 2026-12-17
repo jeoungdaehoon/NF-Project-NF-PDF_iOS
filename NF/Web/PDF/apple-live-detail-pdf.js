@@ -57,6 +57,7 @@
     pen: 'M5 19l1-5L17 3l4 4-11 11-5 1zm10-14 4 4',
     handwriting: 'M3 18c4-9 8-13 10-13 4 0-2 11-5 11-2 0 0-6 4-6 5 0 0 7 4 7 2 0 4-2 5-3',
     highlighter: 'm4 16 4-5L17 2l5 5-9 9-5 4H4Zm4-5 5 5M3 22h12',
+    sticker: 'M3 14 14 3Q17 0 21 4T21 10L10 21Q7 24 3 20T3 14ZM8 9l7 7m-5-9 7 7',
     neon: 'M12 2v4m6 0-2 3m5 3h-4M4 12H1m5-6 2 3m0 12v-7a4 4 0 0 1 8 0v7m-11 0h14',
     eraser: 'm3 15 11-12 8 7-10 11H9Zm5-5 8 7m-4 4h10',
     select: 'M6 3v17l5-5 4 7 3-2-4-7 7-1Z',
@@ -81,8 +82,17 @@
     trash: 'M3 6h18M8 6V3h8v3M5 6l1 15h12l1-15m-9 4v7m4-7v7',
   };
   if (backgroundTiles) {
+    // A separate tight SVG per sticker keeps the path tappable, including when transparent.
+    const tapes = backgroundTiles.filter(tile => tile.sticker);
+    backgroundTiles = backgroundTiles.filter(tile => !tile.sticker);
+    for (const item of objects) {
+      if (item.kind === 'sticker' && item.markupLayer) tapes.push({
+        layer: item.markupLayer, sticker: {points:item.points, stroke:item.color,
+          thickness:item.width, roundness:item.roundness, pattern:item.pattern, visible:item.stickerVisible !== false}
+      });
+    }
     for (const layer of ['back', 'front']) {
-      const visible = objects.filter(item => item.markupLayer === layer);
+      const visible = objects.filter(item => item.markupLayer === layer && item.kind !== 'sticker');
       if (!visible.length) continue;
       let width = 1, height = 1;
       const root = svg('svg');
@@ -103,6 +113,19 @@
       let raw = '';
       for (let i = 0; i < bytes.length; i += 8192) raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
       backgroundTiles.push({ layer, x: 0, y: 0, width, height, src: 'data:image/svg+xml;base64,' + btoa(raw) });
+    }
+    for (const {layer, sticker} of tapes) {
+      if (!sticker.points?.length || !/^#[0-9a-f]{6}$/i.test(sticker.stroke)) continue;
+      const pad = sticker.thickness + 1;
+      const r = box({points:sticker.points});
+      const x = r.x-pad, y = r.y-pad, width = r.w+pad*2, height = r.h+pad*2;
+      const points = sticker.points.map(([px,py]) => [px-x,py-y].join(',')).join(' ');
+      const root = svg('svg',{width,height});
+      const tape = svg('polyline', {points, fill:'none', stroke:sticker.stroke,
+        'stroke-width':sticker.thickness, 'stroke-linejoin':'round', opacity:sticker.visible ? 1 : 0});
+      root.append(printedTape(tape, sticker.stroke, sticker.thickness, sticker.roundness, sticker.pattern));
+      const src = 'data:image/svg+xml;base64,' + btoa(new XMLSerializer().serializeToString(root));
+      backgroundTiles.push({layer,x,y,width,height,src,sticker:{...sticker,points}});
     }
     window.dispatchEvent(new CustomEvent('nf-markup-background', {
       detail: { request: token, tiles: backgroundTiles, width: savedLayout?.width },
@@ -162,9 +185,9 @@
     [data-apple-pdf-popover] button:hover { background: var(--theme-surface-hover, #8883); }
     [data-apple-pdf-tools] button:is([aria-pressed="true"], [aria-expanded="true"]),
     [data-apple-pdf-popover] button[aria-pressed="true"] {
-      background: color-mix(in srgb, var(--detail-animation-color, #438af4) 20%, var(--theme-surface-raised, Canvas));
-      color: var(--foreground, CanvasText);
-      box-shadow: inset 0 0 0 1px var(--detail-animation-color, #438af4);
+      background: color-mix(in srgb, var(--detail-animation-color, currentColor) 20%, var(--theme-surface-raised, Canvas));
+      color: var(--detail-animation-color, currentColor);
+      box-shadow: inset 0 0 0 1px var(--detail-animation-color, currentColor);
     }
     [data-apple-pdf-tools] button:disabled { opacity: .4; }
     :is([data-apple-pdf-tools], [data-apple-pdf-popover]) svg { width: 17px; height: 17px; flex: none; }
@@ -181,7 +204,7 @@
       margin-top: 6px; border-top: 1px solid var(--card-border, #8886); padding: 12px 8px 6px;
       color: var(--theme-muted, GrayText); font-size: 12px; font-weight: 500;
     }
-    [data-apple-pdf-layers] [aria-pressed="true"]::after { content: '✓'; margin-left: auto; color: var(--portal-accent, currentColor); }
+    [data-apple-pdf-layers] [aria-pressed="true"]::after { content: '✓'; margin-left: auto; color: var(--detail-animation-color, currentColor); }
     [data-apple-pdf-popover] header, [data-apple-pdf-options] label {
       display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px;
     }
@@ -193,19 +216,38 @@
     [data-apple-pdf-tool-menu] [data-tool-check] { margin-inline-start: auto; }
     [data-apple-pdf-options] {
       width: min(382px, calc(100% - 16px)); gap: 10px; padding: 0 14px 14px; border-radius: 16px;
-      font-variant-numeric: tabular-nums; accent-color: var(--portal-accent, #438af4);
+      font-variant-numeric: tabular-nums; accent-color: var(--detail-animation-color, currentColor);
     }
     [data-apple-pdf-options] header {
       position: sticky; top: 0; z-index: 1; padding: 10px 0; font-size: 16px; background: inherit;
     }
     [data-apple-pdf-options] header strong { margin-right: auto; }
-    [data-apple-pdf-options] header > svg { color: var(--portal-accent, #438af4); }
+    [data-apple-pdf-options] header > svg { color: var(--detail-animation-color, currentColor); }
     [data-apple-pdf-options] label { padding: 0; min-height: 34px; }
     [data-apple-pdf-options] [role="group"] { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+    [data-apple-pdf-options] [data-sticker-picker]:not([hidden]) {
+      grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px;
+    }
+    [data-sticker-picker] button {
+      display: grid; justify-items: center; gap: 3px; padding: 5px 3px; border-radius: 8px;
+      background: #8882; font-size: 12px; line-height: 18px;
+    }
+    [data-apple-pdf-options] [data-sticker-picker] svg { width: 100%; height: 24px; }
     [data-apple-pdf-options] [data-pdf-shape] {
       display: grid; place-items: center; border-radius: 8px; height: 40px; background: #8882;
     }
     [data-apple-pdf-options] [data-pdf-shape] svg { width: 23px; height: 23px; }
+    [data-apple-pdf-options] [data-neon-modes]:not([hidden]) {
+      display: flex; gap: 2px; padding: 3px; background: #8882; border-radius: 9px;
+    }
+    [data-neon-modes] button { flex: 1; height: 34px; }
+    [data-apple-pdf-options] [data-neon-modes] button[aria-pressed=true] {
+      color: var(--detail-animation-color, currentColor);
+      background: color-mix(in srgb, currentColor 16%, transparent);
+    }
+    [data-apple-pdf-options] [data-clear-neon]:not([hidden]) {
+      display: flex; align-items: center; gap: 8px; min-height: 40px; padding-inline: 8px;
+    }
     [data-apple-pdf-options] [data-pdf-preview] {
       width: 100%; height: 74px; border-radius: 9px;
       background: radial-gradient(circle, #8884 1px, transparent 1px) 0 0 / 13px 13px, #8881;
@@ -291,6 +333,10 @@
   let gesture = null;
   let color = '#2563eb';
   let lineWidth = 2;
+  let roundness = 40;
+  let stickerPattern = 'flower';
+  const inkStyles = new Map([['sticker', ['#f29db5', 32]], ['neon', ['#51e8a6', 4]]]);
+  let neonMode = 'line';
   let shape = 'rectangle';
   let fill = false;
   let textSize = 17;
@@ -322,11 +368,11 @@
   ruler.setAttribute('aria-pressed', String(guides));
   const supportedTools = new Map([
     ['view', '원본 보기·편집'], ['hand', '손 도구'], ['select', '선택'], ['pen', '펜'],
-    ['handwriting', '손글씨'], ['highlighter', '형광펜'], ['neon', '네온'], ['eraser', '지우개'],
+    ['handwriting', '손글씨'], ['highlighter', '형광펜'], ['sticker', '스티커'], ['neon', '네온'], ['eraser', '지우개'],
     ['shape', '도형'], ['text', '텍스트 주석'], ['image', '이미지 삽입'],
     ['connector', '연결선'], ['document', '문서 연결'], ['link', '웹 링크 연결'],
   ]);
-  const inkTools = new Set(['pen', 'handwriting', 'highlighter', 'neon', 'shape', 'connector', 'document', 'link', 'text']);
+  const inkTools = new Set(['pen', 'handwriting', 'highlighter', 'sticker', 'neon', 'shape', 'connector', 'document', 'link', 'text']);
   const passiveTools = new Set(['view', 'hand', 'image']);
   const toolsWithOptions = new Set([...inkTools, 'eraser', 'image', 'select']);
   const autoShowOptions = new Set(['shape', 'text', 'image', 'connector']);
@@ -441,13 +487,37 @@
   optionTitle.before(optionIcon);
   const toolPreview = svg('svg', { viewBox: '0 0 320 74', 'data-pdf-preview': '', 'aria-hidden': true });
   options.append(toolPreview);
+  const neonModes = element('div', { 'data-neon-modes': '', role: 'group', 'aria-label': '네온 모양' });
+  for (const [mode, title] of [['line','라인'], ['box','박스'], ['arrow','화살표']]) {
+    const node = element('button', { type: 'button', 'aria-pressed': String(mode === neonMode) });
+    node.textContent = title;
+    listen(node, 'click', () => {
+      neonMode = mode;
+      for (const child of neonModes.children) child.setAttribute('aria-pressed', String(child === node));
+      updatePreview();
+    });
+    neonModes.append(node);
+  }
+  options.append(neonModes);
+
+  const stickerPicker = element('div', {role:'group', 'aria-label':'스티커 종류', 'data-sticker-picker':''});
+  for (const [pattern, title] of [['flower','플라워'], ['heart','하트'], ['star','스타'], ['character','캐릭터'], ['fruit','과일'], ['check','체크'], ['ribbon','리본'], ['solid','기본']]) {
+    const button = element('button', {type:'button', 'data-pattern':pattern});
+    button.append(svg('svg', {viewBox:'0 0 68 24', 'aria-hidden':'true'}), document.createTextNode(title));
+    listen(button, 'click', () => {
+      stickerPattern = pattern;
+      updatePreview();
+    });
+    stickerPicker.append(button);
+  }
+  options.append(stickerPicker);
 
   function field(label, input) {
     const node = element('label');
     node.append(document.createTextNode(label), input);
     if (input.type === 'range') {
       const value = element('output');
-      const sync = () => { value.textContent = input.value + ' px'; };
+      const sync = () => { value.textContent = input.value + (label === '모서리 둥글기' ? '%' : ' px'); };
       input.setAttribute('aria-label', label);
       sync();
       listen(input, 'input', sync);
@@ -470,6 +540,8 @@
   });
   const colorInput = field('색상', element('input', { type: 'color', value: color }));
   const widthInput = field('두께', element('input', { type: 'range', min: '1', max: '36', value: lineWidth }));
+  const roundInput = field('모서리 둥글기', element('input', { type: 'range', min: '0', max: '100', value: roundness }));
+  listen(roundInput, 'input', () => { roundness = Number(roundInput.value); });
   const fillInput = field('도형 채우기', element('input', { type: 'checkbox' }));
   const textSizeInput = field('글자 크기', element('input', { type: 'range', min: '10', max: '48', value: textSize }));
   const eraserSizeInput = field('지우개 크기', element('input', { type: 'range', min: '6', max: '100', value: eraserSize }));
@@ -497,6 +569,9 @@
     });
     shapes.append(node);
   }
+  const clearNeon = button('eraser', '네온 전체 삭제', () => { transient.length = 0; render(); }, options);
+  clearNeon.setAttribute('data-clear-neon','');
+  clearNeon.append('네온 전체 삭제');
   options.append(shapeName, shapes, stepInput.parentElement);
   listen(colorInput, 'input', () => { color = colorInput.value; });
   listen(widthInput, 'input', () => { lineWidth = Number(widthInput.value); });
@@ -507,8 +582,24 @@
     const visible = inkTools.has(active) || active === 'eraser';
     toolPreview.toggleAttribute('hidden', !visible);
     if (!visible) return;
-    const base = { kind: active, color, width: lineWidth };
-    if (active === 'shape') {
+    const base = { kind: active, color, width: lineWidth, roundness, pattern: stickerPattern };
+    if (active === 'sticker') {
+      for (const button of stickerPicker.children) {
+        const pattern = button.dataset.pattern;
+        button.setAttribute('aria-pressed', String(pattern === stickerPattern));
+        if (button.dataset.color !== color) {
+          button.firstChild.replaceChildren(renderObject({ ...base, points:[[5,12],[63,12]], width:20, roundness:40, pattern }));
+          button.dataset.color = color;
+        }
+      }
+    }
+    if (active === 'neon') {
+      const d = {line:'M48 52C120 6 160 72 252 23',box:'M78 18H222V60H78Z',arrow:'M65 37H235M213 18L235 37 213 56'}[neonMode];
+      const sample = svg('path', {d, fill:'none', stroke:color, 'stroke-width':lineWidth,
+        'stroke-linecap':'round', 'stroke-linejoin':'round'});
+      sample.style.filter = 'drop-shadow(0 0 4px ' + color + ')';
+      toolPreview.replaceChildren(sample);
+    } else if (active === 'shape') {
       toolPreview.replaceChildren(renderObject({ ...base, shape, fill, x: 116, y: 19, w: 88, h: 36 }));
     } else if (active === 'text') {
       const sample = svg('text', { x: 160, y: 37, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': textSize, fill: color });
@@ -521,8 +612,8 @@
       toolPreview.replaceChildren(marker);
     } else if (active === 'eraser') {
       const r = Math.min(34, eraserSize);
-      toolPreview.replaceChildren(svg('path', { d: 'M30 37H' + (160-r) + 'M' + (160+r) + ' 37H290', stroke: '#438af4', 'stroke-width': 6 }),
-        svg('circle', { cx: 160, cy: 37, r, fill: 'none', stroke: '#438af4', 'stroke-dasharray': '4 3' }));
+      toolPreview.replaceChildren(svg('path', { d: 'M30 37H' + (160-r) + 'M' + (160+r) + ' 37H290', stroke: 'var(--detail-animation-color, currentColor)', 'stroke-width': 6 }),
+        svg('circle', { cx: 160, cy: 37, r, fill: 'none', stroke: 'var(--detail-animation-color, currentColor)', 'stroke-dasharray': '4 3' }));
     } else {
       const points = active === 'connector' ? [[40, 21], [160, 21], [160, 53], [280, 53]] : [[40, 37], [280, 37]];
       toolPreview.replaceChildren(renderObject({ ...base, points, width: active === 'highlighter' ? Math.max(14, lineWidth) : lineWidth }));
@@ -554,8 +645,10 @@
       options.scrollTop = 0;
       updatePreview();
     }
+    clearNeon.hidden = neonModes.hidden = active !== 'neon';
     settings.disabled = !toolsWithOptions.has(active);
     colorInput.parentElement.hidden = !inkTools.has(active);
+    stickerPicker.hidden = roundInput.parentElement.hidden = active !== 'sticker';
     widthInput.parentElement.hidden = !inkTools.has(active) || ['text', 'document', 'link'].includes(active);
     fillInput.parentElement.hidden = shapeName.hidden = shapes.hidden = active !== 'shape';
     textSizeInput.parentElement.hidden = active !== 'text';
@@ -579,7 +672,14 @@
   }
   function setTool(value) {
     if (gesture) cancelGesture();
+    if (inkTools.has(active)) inkStyles.set(active, [color, lineWidth]);
     active = value;
+    [color, lineWidth] = inkStyles.get(value) || ['#2563eb', 2];
+    colorInput.value = color;
+    widthInput.min = value === 'sticker' ? '12' : '1';
+    widthInput.max = value === 'sticker' ? '80' : '36';
+    widthInput.value = String(lineWidth);
+    widthInput.parentElement.querySelector('output').textContent = lineWidth + ' px';
     connectorSource = null;
     if (value !== 'select') selected = null;
     updateTools();
@@ -747,6 +847,149 @@
     pendingLayout = requestAnimationFrame(() => { pendingLayout = 0; layout(); });
   }
 
+  // Local WKWebView documents can lack randomUUID. Keep UUID strings compatible with native ink.
+  function markupID() {
+    if (crypto.randomUUID) return crypto.randomUUID();
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+    return [hex.slice(0,8), hex.slice(8,12), hex.slice(12,16), hex.slice(16,20), hex.slice(20)].join('-');
+  }
+
+  // Keep each stroke's SVG self-contained for saved, embedded previews.
+  function printedTape(node, color, width, roundness = 40, pattern = 'flower') {
+    const id = 'nf-tape-' + markupID();
+    const height = Math.min(36, Math.max(15, width * .92));
+    const radius = Math.max(0, Math.min(100, roundness)) * width / 200;
+    function add(parent, name, attrs) {
+      const child = svg(name, attrs);
+      parent.append(child);
+      return child;
+    }
+    const defs = svg('defs');
+    const [x,y] = (node.getAttribute("points") ?? "0,0").split(" ")[0].split(",").map(Number);
+    const tile = add(defs,"pattern",{id, patternUnits:"userSpaceOnUse", width:height*2, height,
+      x, y:y-height/2, viewBox:"0 0 60 30",stroke:"none",fill:"#fffaf5"});
+    add(tile,"rect",{width:60,height:30,fill:color});
+    function dot(fill, cx, cy, rx, ry = rx) {
+      add(tile, "ellipse", {fill, cx, cy, rx, ry});
+    }
+    function polygon(fill, points, opacity = 1) {
+      add(tile, "polygon", {fill, points: points.join(" "), opacity});
+    }
+    switch (pattern) {
+      default:
+      case "flower":
+        dot("#fffaf5", 16.8, 15, 2.65);
+        dot("#fffaf5", 14.9, 18.29, 2.65);
+        dot("#fffaf5", 11.1, 18.29, 2.65);
+        dot("#fffaf5", 9.2, 15, 2.65);
+        dot("#fffaf5", 11.1, 11.71, 2.65);
+        dot("#fffaf5", 14.9, 11.71, 2.65);
+        dot("#ffba4a", 13, 15, 2.45);
+        polygon("#fffaf5", [40, 7, 41, 11, 45, 12, 41, 13, 40, 17, 39, 13, 35, 12, 39, 11]);
+        polygon("#fffaf5", [29, 21, 30, 23, 32, 24, 30, 25, 29, 27, 28, 25, 26, 24, 28, 23]);
+        dot("#fffaf5", 28, 6, 1.5);
+        dot("#fffaf5", 52, 21, 1.8);
+        dot("#fffaf5", 3, 25, 1.2);
+        break;
+      case "heart":
+        dot("#fff9ef", 11.16, 14, 4.8);
+        dot("#fff9ef", 18.84, 14, 4.8);
+        polygon("#fff9ef", [6.984, 16.4, 23.016, 16.4, 15, 24.08]);
+        dot("#db4168", 40.92, 14, 3.85);
+        dot("#db4168", 47.08, 14, 3.85);
+        polygon("#db4168", [37.5705, 15.925, 50.4295, 15.925, 44, 22.085]);
+        dot("#ff88a4", 10, 13, 1.45);
+        dot("#fff9ef", 30, 7, 1.6);
+        dot("#fff9ef", 53, 23, 1.45);
+        dot("#fff9ef", 3, 21, 1.2);
+        break;
+      case "star":
+        polygon("#ffda58", [14, 5, 16.9, 11, 23.5, 11.9, 18.7, 16.5, 19.9, 23.1, 14, 19.9, 8.1, 23.1, 9.3, 16.5, 4.5, 11.9, 11.1, 11]);
+        polygon("#fffaf3", [42, 6, 44.3, 10.8, 49.6, 11.5, 45.7, 15.2, 46.7, 20.5, 42, 17.9, 37.3, 20.5, 38.3, 15.2, 34.4, 11.5, 39.7, 10.8]);
+        polygon("#fffaf3", [29, 2, 30, 6, 34, 7, 30, 8, 29, 12, 28, 8, 24, 7, 28, 6]);
+        dot("#fffaf3", 29, 22, 1.4);
+        dot("#fffaf3", 54, 5, 1.25);
+        dot("#fffaf3", 55, 21, 2);
+        break;
+      case "character":
+        dot("#ae653d", 9, 10, 4.2);
+        dot("#ae653d", 21, 10, 4.2);
+        dot("#eaa467", 15, 16, 10, 8.6);
+        dot("#fff1d9", 15, 19, 4, 3);
+        dot("#fffbf5", 41, 10, 3, 7.8);
+        dot("#fffbf5", 49, 10, 3, 7.8);
+        dot("#ff99ae", 41, 9, 1.15, 4.6);
+        dot("#ff99ae", 49, 9, 1.15, 4.6);
+        dot("#fffbf5", 45, 18, 9.4, 7.6);
+        dot("#4b3033", 11.3, 15, 1.15);
+        dot("#4b3033", 18.7, 15, 1.15);
+        dot("#4b3033", 15, 17.2, 1.5, 1.05);
+        dot("#ff8198", 9, 17.6, 1.65, 1);
+        dot("#ff8198", 21, 17.6, 1.65, 1);
+        dot("#4b3033", 41.3, 17, 1.15);
+        dot("#4b3033", 48.7, 17, 1.15);
+        dot("#4b3033", 45, 19.2, 1.5, 1.05);
+        dot("#ff8198", 39, 19.6, 1.65, 1);
+        dot("#ff8198", 51, 19.6, 1.65, 1);
+        dot("#fffaf5", 30, 7, 1.5);
+        dot("#fffaf5", 57, 23, 1.5);
+        break;
+      case "fruit":
+        dot("#fb475a", 14, 15, 8.8, 7.4);
+        polygon("#fb475a", [6, 18, 22, 18, 16, 25, 12, 25]);
+        polygon("#258758", [14, 12, 7, 9, 12, 8, 10, 4, 15, 7, 19, 4, 17, 8, 22, 9, 16, 12]);
+        dot("#fff2b3", 10, 14, 0.8, 1.2);
+        dot("#fff2b3", 17, 14, 0.8, 1.2);
+        dot("#fff2b3", 14, 17, 0.8, 1.2);
+        dot("#fff2b3", 9, 18, 0.8, 1.2);
+        dot("#fff2b3", 18, 19, 0.8, 1.2);
+        dot("#fff2b3", 13, 21, 0.8, 1.2);
+        polygon("#258758", [37, 18, 45, 5, 47, 5, 52, 19, 50, 19, 46, 8, 39, 19]);
+        dot("#258758", 41, 6, 5, 2.2);
+        dot("#d32053", 38, 19, 5.7);
+        dot("#fd385c", 51, 19, 5.8);
+        dot("#fffaf5", 36, 17, 1.4);
+        dot("#fffaf5", 49, 17, 1.4);
+        dot("#fffaf5", 27, 8, 1.6);
+        dot("#fffaf5", 26, 23, 1.2);
+        break;
+      case "check":
+        polygon("#ffffff", [0, 0, 7.5, 0, 7.5, 30, 0, 30], 0.38);
+        polygon("#ffffff", [15, 0, 22.5, 0, 22.5, 30, 15, 30], 0.38);
+        polygon("#ffffff", [30, 0, 37.5, 0, 37.5, 30, 30, 30], 0.38);
+        polygon("#ffffff", [45, 0, 52.5, 0, 52.5, 30, 45, 30], 0.38);
+        polygon("#ffffff", [0, 0, 60, 0, 60, 7.5, 0, 7.5], 0.38);
+        polygon("#ffffff", [0, 15, 60, 15, 60, 22.5, 0, 22.5], 0.38);
+        break;
+      case "ribbon":
+        for (let i = 0; i < 12; i++) {
+          dot("#fff9f2", 2.5 + 5*i, 2, 2.6);
+          dot("#fff9f2", 2.5 + 5*i, 28, 2.6);
+        }
+        polygon("#d9406c", [15, 14, 7, 8, 4, 9, 4, 17, 7, 18, 12, 16, 8, 23, 13, 22, 15, 17, 17, 22, 22, 23, 18, 16, 23, 18, 26, 17, 26, 9, 23, 8]);
+        dot("#ff97ae", 15, 14, 2.7);
+        polygon("#fff9f2", [45, 14, 37, 8, 34, 9, 34, 17, 37, 18, 42, 16, 38, 23, 43, 22, 45, 17, 47, 22, 52, 23, 48, 16, 53, 18, 56, 17, 56, 9, 53, 8]);
+        dot("#ff97ae", 45, 14, 2.7);
+        break;
+      case "solid": break;
+    }
+    node.setAttribute("stroke","url(#"+id+")");
+    node.setAttribute("stroke-linecap","butt");
+    node.setAttribute("stroke-linejoin","round");
+    if (radius > 0) {
+      const cap = add(defs,"marker",{id:id+"-cap", markerUnits:"userSpaceOnUse", orient:"auto",
+        markerWidth:radius*2, markerHeight:width, refX:radius, refY:width/2});
+      add(cap,"rect",{width:radius*2,height:width,rx:radius,fill:color,stroke:"none"});
+      for (const side of ["start","end"]) node.setAttribute("marker-"+side,"url(#"+id+"-cap)");
+    }
+    const group = svg('g');
+    group.append(defs, node);
+    return group;
+  }
+
   function renderObject(object) {
     const styles = { stroke: object.color, 'stroke-width': object.width, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', fill: 'none' };
     if (object.source && object.target) {
@@ -761,6 +1004,10 @@
       const coordinates = object.points.length === 1
         ? [object.points[0], [object.points[0][0] + .01, object.points[0][1]]] : object.points;
       const path = svg('polyline', { ...styles, points: coordinates.map(point => point.join(',')).join(' ') });
+      if (object.kind === 'sticker') {
+        path.setAttribute('opacity', object.stickerVisible === false ? '0' : '1');
+        return printedTape(path, object.color, object.width, object.roundness, object.pattern);
+      }
       if (object.kind === 'highlighter') path.setAttribute('opacity', .32);
       if (object.kind === 'neon') path.style.filter = 'drop-shadow(0 0 3px ' + object.color + ')';
       return path;
@@ -867,7 +1114,7 @@
     change(objects.filter(object => object.id !== id && object.source !== id && object.target !== id));
   }
   function newObject(kind, rect) {
-    return { id: crypto.randomUUID(), kind, markupLayer: 'front', color, width: lineWidth, ...rect };
+    return { id: markupID(), kind, markupLayer: 'front', color, width: lineWidth, ...rect };
   }
   function point(event) {
     const rect = layer.getBoundingClientRect();
@@ -876,7 +1123,7 @@
   function objectAt(x, y) {
     return [...objects].reverse().find(object => {
       const rect = box(object);
-      const padding = active === 'eraser' ? eraserSize : Math.max(5, object.width || 0);
+      const padding = active === 'eraser' ? eraserSize : object.kind === 'sticker' ? object.width / 2 + 2 : Math.max(5, object.width || 0);
       if (x < rect.x - padding || x > rect.x + rect.w + padding ||
           y < rect.y - padding || y > rect.y + rect.h + padding) return false;
       if (!object.points || object.points.length < 2) return true;
@@ -1017,7 +1264,14 @@
       g.draft = { ...g.draft, x: Math.min(startX, x), y: Math.min(startY, y), w: Math.max(1, Math.abs(dx)), h: Math.max(1, Math.abs(dy)) };
     } else {
       const last = g.draft.points.at(-1);
-      if (g.draft.points.length < 16000 && Math.hypot(x - last[0], y - last[1]) > .35) g.draft.points.push(p);
+      if (g.kind === 'neon' && neonMode === 'box') {
+        g.draft.points = [g.start, [x,startY], p, [startX,y], g.start];
+      } else if (g.kind === 'neon' && neonMode === 'arrow') {
+        const a = Math.atan2(dy,dx), length = Math.min(18,Math.hypot(dx,dy)*.4);
+        const wing = angle => [x-length*Math.cos(angle), y-length*Math.sin(angle)];
+        g.draft.points = [g.start, p, wing(a-.65), p, wing(a+.65)];
+      } else if (g.straight) g.draft.points = [g.start, p];
+      else if (g.draft.points.length < 16000 && Math.hypot(x - last[0], y - last[1]) > .35) g.draft.points.push(p);
     }
     if (g.draft) preview.replaceChildren(renderObject(g.draft));
     if (guides && (g.kind === 'move' || g.kind === 'shape')) {
@@ -1062,9 +1316,12 @@
     } else {
       const object = newObject(active);
       object.width = active === 'highlighter' ? Math.max(lineWidth, 14) : lineWidth;
+      if (active === 'sticker') { object.stickerVisible = true; object.roundness = roundness; object.pattern = stickerPattern; }
       object.points = [p];
       gesture = { kind: active, draft: object, start: p };
     }
+    if (hit?.kind === 'sticker' && ['sticker','move'].includes(gesture.kind)) gesture.tape = hit;
+    gesture.straight = event.shiftKey;
     gesture.pointer = event.pointerId;
     layer.setPointerCapture(event.pointerId);
     updateGesture(p);
@@ -1078,6 +1335,21 @@
       body.scrollTop = g.top - (event.clientY - g.start[1]);
       return;
     }
+    const end = point(event);
+    const distance = Math.hypot(end[0]-g.start[0],end[1]-g.start[1])*zoom;
+    if (distance > 4) g.tape = null;
+    if (g.draft?.points && !g.original && !g.straight && (g.kind !== 'neon' || neonMode === 'line')) {
+      g.straight = event.shiftKey;
+      if (event.pointerType !== 'mouse' && (!g.anchor || Math.hypot(event.clientX-g.anchor[0],event.clientY-g.anchor[1]) > 4)) {
+        clearTimeout(g.hold);
+        g.anchor = [event.clientX,event.clientY];
+        if (distance >= 6) g.hold = setTimeout(() => {
+          if (gesture !== g) return;
+          g.straight = true;
+          updateGesture(g.draft.points.at(-1));
+        }, 500);
+      }
+    }
     const samples = event.getCoalescedEvents?.();
     if (samples?.length) for (const sample of samples) updateGesture(point(sample));
     else updateGesture(point(event));
@@ -1085,7 +1357,14 @@
   listen(layer, 'pointerup', event => {
     const g = gesture;
     if (!g || g.pointer !== event.pointerId) return;
-    updateGesture(point(event));
+    const end = point(event);
+    if (g.tape && Math.hypot(end[0]-g.start[0],end[1]-g.start[1])*zoom <= 4) {
+      cancelGesture();
+      change(objects.map(item => item === g.tape ? { ...item, stickerVisible: item.stickerVisible === false } : item));
+      return;
+    }
+    if (event.shiftKey) g.straight = true;
+    updateGesture(end);
     cancelGesture();
     if (g.kind === 'hand') return;
     if (g.kind === 'eraser') {
@@ -1109,6 +1388,7 @@
   });
   function cancelGesture() {
     const current = gesture;
+    clearTimeout(current?.hold);
     gesture = null;
     if (current && layer.hasPointerCapture(current.pointer)) layer.releasePointerCapture(current.pointer);
     preview.replaceChildren();

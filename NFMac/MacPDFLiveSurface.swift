@@ -32,6 +32,86 @@ final class MacPDFLiveSurface: ObservableObject {
         return state
     }
 
+    // Only portable fields leave the device. Preserve the full native archive
+    // (including rich text and original image data) for unchanged objects.
+    static func syncData(directory: URL, legacy: Data) throws -> Data {
+        let state = try restore(directory: directory, legacy: legacy)
+        var value = try legacyDictionary(legacy)
+        var items = (value["annotations"] as? [[String: Any]] ?? []).filter {
+            ["link", "document"].contains($0["kind"] as? String ?? "")
+        }
+        func hex(_ c: MacPDFRGBA) -> String {
+            let rgb = [c.r, c.g, c.b].map { Int((min(1,max(0,$0))*255).rounded()) }
+            return String(format:"#%02x%02x%02x",rgb[0],rgb[1],rgb[2])
+        }
+        for o in state.objects where !o.isTransient {
+            let b = o.bounds, s = o.style
+            var item: [String:Any] = ["id":o.id.uuidString.lowercased(), "kind":o.kind.rawValue,
+                "x":b.minX, "y": -b.maxY, "w":b.width, "h":b.height, "width":s.width,
+                "color":hex(s.stroke), "rotation": -o.rotation * 180 / Double.pi, "round":s.roundCap]
+            item["markupLayer"] = o.markupLayer?.rawValue
+            if let link = o.link, link.hasPrefix("https://") || link.hasPrefix("http://") { item["href"] = link }
+            switch o.kind {
+            case .ink:
+                item["kind"] = o.stickerVisible != nil ? "sticker" : s.stroke.a < 0.6 ? "highlighter" : "pen"
+                item["points"] = o.points.map { [$0.x, -$0.y] }
+                item["stickerVisible"] = o.stickerVisible
+                item["roundness"] = s.stickerRoundness
+                item["pattern"] = s.stickerPattern?.rawValue
+            case .shape:
+                let names = ["roundedRectangle":"rounded","circle":"ellipse","rightArrow":"arrow"]
+                item["shape"] = names[o.shape.rawValue] ?? o.shape.rawValue
+                item["fill"] = s.fill.a > 0
+                item["background"] = hex(s.fill)
+                item["opacity"] = s.fill.a
+            case .text:
+                item["text"] = o.text
+                item["fontSize"] = s.fontSize
+            case .image:
+                guard let data = o.imageData, let bitmap = NSBitmapImageRep(data:data),
+                      let png = bitmap.representation(using:.png,properties:[:]) else { throw CocoaError(.fileReadCorruptFile) }
+                item["image"] = "data:image/png;base64," + png.base64EncodedString()
+                item["flipped"] = o.flipped
+            case .connector:
+                item["source"] = o.sourceID?.uuidString.lowercased()
+                item["target"] = o.targetID?.uuidString.lowercased()
+            }
+            items.append(item)
+        }
+        value["annotations"] = items
+        return try JSONSerialization.data(withJSONObject:value)
+    }
+
+    private static func legacyDictionary(_ data: Data) throws -> [String:Any] {
+        if data.isEmpty { return ["annotations":[]] }
+        let value = try JSONSerialization.jsonObject(with:data)
+        return value as? [String:Any] ?? ["annotations":value]
+    }
+
+    static func applySync(directory: URL, legacy: Data, response: Data) throws -> Data {
+        let state = try restore(directory:directory,legacy:legacy)
+        var result = try legacyDictionary(response)
+        let keep = Set(result.removeValue(forKey:"keep") as? [String] ?? [])
+        result.removeValue(forKey:"token")
+        let items = result["annotations"] as? [[String:Any]] ?? []
+        let links = items.filter { ["document","link"].contains($0["kind"] as? String ?? "") }
+        let old = Dictionary(state.objects.map { ($0.id,$0) }, uniquingKeysWith: { first, _ in first })
+        let merged = try LegacyLivePDFAnnotations.read(response).map { o in
+            keep.contains(o.id.uuidString.lowercased()) ? (old[o.id] ?? o) : o
+        }
+        guard merged.count + links.count == items.count else { throw CocoaError(.fileReadCorruptFile) }
+        if state.objects != merged {
+            let archive = directory.appendingPathComponent("edits.plist")
+            let backup = directory.appendingPathComponent("before-sync.plist")
+            if FileManager.default.fileExists(atPath:archive.path) && !FileManager.default.fileExists(atPath:backup.path) {
+                try FileManager.default.copyItem(at:archive,to:backup)
+            }
+            state.objects = merged
+            guard state.persist() else { throw CocoaError(.fileWriteUnknown) }
+        }
+        result["annotations"] = links
+        return try JSONSerialization.data(withJSONObject:result)
+    }
     // Live PDF coordinates have a top-left origin and negative y below the origin.
     static func backgroundTiles(directory: URL, legacy: Data) throws -> [[String: Any]] {
         let state = try restore(directory: directory, legacy: legacy)
@@ -40,7 +120,20 @@ final class MacPDFLiveSurface: ObservableObject {
         var total = 0
         for layer in [MacPDFObject.MarkupLayer.back, .front] {
             let objects = all.filter { $0.markupLayer == layer }
-            try appendTiles(objects, layer: layer, all: all, tiles: &tiles, total: &total)
+            try appendTiles(objects.filter { $0.stickerVisible == nil }, layer: layer, all: all, tiles: &tiles, total: &total)
+            for tape in objects {
+                guard let visible = tape.stickerVisible, !tape.points.isEmpty else { continue }
+                let color = tape.style.stroke
+                let bytes = [color.r, color.g, color.b].map { Int((min(1, max(0, $0)) * 255).rounded()) }
+                let stroke = String(format: "#%02x%02x%02x", bytes[0], bytes[1], bytes[2])
+                let points = tape.points.map { [$0.x, -$0.y] }
+                total += points.count * 40
+                guard total < 24 * 1024 * 1024 else { throw CocoaError(.fileReadTooLarge) }
+                tiles.append(["layer": layer.rawValue, "sticker": ["points": points, "stroke": stroke,
+                              "thickness": tape.style.width, "visible": visible,
+                              "pattern": (tape.style.stickerPattern ?? .flower).rawValue,
+                              "roundness": tape.style.stickerRoundness ?? PDFStickerTape.defaultRoundness] as [String: Any]])
+            }
         }
         return tiles
     }
@@ -87,6 +180,7 @@ final class MacPDFLiveSurface: ObservableObject {
         reset()
         let state = try Self.restore(directory: directory, legacy: legacy)
         editor = state
+        state.didStoreMarkup = { [weak self] in self?.bridge?.scheduleUpload() }
         edits = state.$undoCount.combineLatest(state.$redoCount)
             .sink { [weak self] _, _ in self?.scheduleExtentUpdate() }
     }
@@ -188,12 +282,18 @@ private enum LegacyLivePDFAnnotations {
     private struct Layout: Decodable { let annotations: [Annotation] }
     private struct Annotation: Decodable {
         let id: String
+        let rotation, opacity: Double?
+        let flipped, round: Bool?
+        let href: String?
         let kind: String
         let x, y, w, h, width, fontSize: Double?
         let color, background, shape, text, image, source, target: String?
         let points: [[Double]]?
         let fill: Bool?
         let markupLayer: String?
+        let stickerVisible: Bool?
+        let roundness: Double?
+        let pattern: String?
     }
 
     static func read(_ data: Data) throws -> [MacPDFObject] {
@@ -210,15 +310,24 @@ private enum LegacyLivePDFAnnotations {
             style.width = max(0.1, annotation.width ?? style.width)
             var object = MacPDFObject(page: 0, kind: .shape, bounds: .zero, style: style)
             object.id = id
+            object.rotation = -(annotation.rotation ?? 0) * Double.pi / 180
+            object.flipped = annotation.flipped ?? false
+            object.style.roundCap = annotation.round ?? true
+            object.link = annotation.href
             object.markupLayer = annotation.markupLayer.flatMap(MacPDFObject.MarkupLayer.init(rawValue:))
             switch annotation.kind {
-            case "pen", "highlighter", "handwriting":
+            case "pen", "highlighter", "handwriting", "sticker":
                 guard let samples = annotation.points, !samples.isEmpty,
                       samples.allSatisfy({ $0.count >= 2 && $0.prefix(2).allSatisfy({ abs($0) < 10_000_000 }) }) else { return nil }
                 object.kind = .ink
-                for sample in samples {
-                    MacPDFPoint.appendInterpolated(MacPDFPoint(CGPoint(x: sample[0], y: -sample[1])), to: &object.points)
+                if annotation.kind == "sticker" {
+                    object.stickerVisible = annotation.stickerVisible ?? true
+                    object.style.stickerRoundness = annotation.roundness
+                    object.style.stickerPattern = annotation.pattern.flatMap(PDFStickerPattern.init(rawValue:)) ?? .flower
+                    object.style.stroke.a = 1
+                    object.style.roundCap = false
                 }
+                object.points = samples.map { MacPDFPoint(CGPoint(x:$0[0],y: -$0[1])) }
                 object.bounds = object.points.reduce(CGRect.null) { $0.union(CGRect(origin: $1.cgPoint, size: CGSize(width: 0.1, height: 0.1))) }
                 if annotation.kind == "highlighter" { object.style.stroke.a = 0.32 }
                 return object
@@ -239,12 +348,12 @@ private enum LegacyLivePDFAnnotations {
                 case "ellipse": object.shape = .circle
                 case "triangle": object.shape = .triangle
                 case "arrow": object.shape = .rightArrow
-                default: break
+                default: object.shape = MacPDFShape(rawValue: annotation.shape ?? "") ?? .rectangle
                 }
-                object.style.fill = color(annotation.background) ?? .init(.clear)
+                object.style.fill = .init(.clear)
                 if annotation.fill == true {
-                    object.style.fill = style.stroke
-                    object.style.fill.a = 0.2
+                    object.style.fill = color(annotation.background) ?? style.stroke
+                    object.style.fill.a = annotation.opacity ?? 0.2
                 }
                 if let fontSize = annotation.fontSize { object.style.fontSize = fontSize }
                 object.text = annotation.text ?? ""

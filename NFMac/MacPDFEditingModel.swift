@@ -4,7 +4,7 @@ import CryptoKit
 import PDFKit
 
 enum MacPDFTool: String, CaseIterable, Identifiable, Codable {
-    case view, select, pen, highlighter, neon, eraser, lasso, shape, text, image, connector
+    case view, select, pen, highlighter, sticker, neon, eraser, lasso, shape, text, image, connector
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -12,6 +12,7 @@ enum MacPDFTool: String, CaseIterable, Identifiable, Codable {
         case .select: "선택"
         case .pen: "펜"
         case .highlighter: "형광펜"
+        case .sticker: "스티커"
         case .neon: "네온"
         case .eraser: "지우개"
         case .lasso: "올가미"
@@ -27,6 +28,7 @@ enum MacPDFTool: String, CaseIterable, Identifiable, Codable {
         case .select: "cursorarrow"
         case .pen: "pencil.tip"
         case .highlighter: "highlighter"
+        case .sticker: "bandage"
         case .neon: "light.beacon.max"
         case .eraser: "eraser"
         case .lasso: "lasso"
@@ -112,11 +114,15 @@ struct MacPDFStyle: Codable, Equatable {
     var connectorRoute = "straight"
     var textBorder: MacPDFRGBA?
     var textCornerRadius: Double?
+    var stickerRoundness: Double?
+    var stickerPattern: PDFStickerPattern?
     mutating func apply(_ field: String, from other: MacPDFStyle) {
         switch field {
         case "stroke": stroke = other.stroke
         case "fill": fill = other.fill
         case "width": width = other.width
+        case "stickerPattern": stickerPattern = other.stickerPattern
+        case "stickerRoundness": stickerRoundness = other.stickerRoundness
         case "fontName": fontName = other.fontName
         case "fontSize": fontSize = other.fontSize
         case "bold": bold = other.bold
@@ -166,6 +172,8 @@ struct MacPDFObject: Codable, Identifiable, Equatable {
     enum MarkupLayer: String, Codable { case front, back }
     // Unassigned objects remain editable but aren't overlaid on the document.
     var markupLayer: MarkupLayer? = .front
+    // nil is ordinary ink, false keeps the tape path tappable while revealed.
+    var stickerVisible: Bool?
     var isTransient = false
     var neonType: MacPDFNeonType?
 }
@@ -225,6 +233,7 @@ final class MacPDFEditorState: ObservableObject {
     @Published private(set) var redoCount = 0
     @Published private(set) var neonUndoCount = 0
     @Published private(set) var neonRedoCount = 0
+    var didStoreMarkup: (() -> Void)?
     var onSave: ((Data) async throws -> Void)?
     var exportOnSave = false
     var onOpenAttachment: ((Data, String) -> Void)?
@@ -332,6 +341,12 @@ final class MacPDFEditorState: ObservableObject {
         didChange()
     }
 
+    func toggleSticker(_ id: UUID) {
+        guard let i = objects.firstIndex(where: { $0.id == id }), let visible = objects[i].stickerVisible else { return }
+        let before = objects
+        objects[i].stickerVisible = !visible
+        commitObjects(from: before)
+    }
     // Dragging is preview-only; create one undo entry when the gesture ends.
     func commitObjects(from previous: [MacPDFObject]) {
         guard previous != objects else { return }
@@ -554,7 +569,7 @@ final class MacPDFEditorState: ObservableObject {
                 }
             }
         }
-        if let index = editingPaletteIndex, palette.indices.contains(index) {
+        if tool != .sticker, let index = editingPaletteIndex, palette.indices.contains(index) {
             if field == "stroke" { palette[index] = next.stroke }
             paletteOptions[next.stroke.key] = next
         }
@@ -630,7 +645,8 @@ final class MacPDFEditorState: ObservableObject {
     func setZoom(_ percent: Int) { canvas?.finishTextEditing(); zoom = max(10, min(1000, percent)); canvas?.autoScales = false; canvas?.scaleFactor = CGFloat(zoom) / 100 }
     func rememberSettings() {
         UserDefaults.standard.set(neonType.rawValue, forKey: "nf.mac.pdf.neonType")
-        paletteOptions[style.stroke.key] = style; toolOptions[tool.rawValue] = style
+        if tool != .sticker { paletteOptions[style.stroke.key] = style }
+        toolOptions[tool.rawValue] = style
         toolOptions[MacPDFTool.connector.rawValue] = connectionStyle
         UserDefaults.standard.set(try? JSONEncoder().encode(style), forKey: "nf.mac.pdf.style")
         UserDefaults.standard.set(try? JSONEncoder().encode(palette), forKey: "nf.mac.pdf.palette")
@@ -654,7 +670,8 @@ final class MacPDFEditorState: ObservableObject {
     func selectPalette(_ color: MacPDFRGBA) {
         if style.stroke == color { editingPaletteIndex = editingPaletteIndex == nil ? palette.firstIndex(of: color) : nil; return }
         rememberSettings(); editingPaletteIndex = nil
-        var next = paletteOptions[color.key] ?? style; next.stroke = color
+        var next = tool == .sticker ? style : (paletteOptions[color.key] ?? style)
+        next.stroke = color
         setStyle(next, field: "stroke")
     }
     func selectNeonType(_ type: MacPDFNeonType, keepsOptionsOpen: Bool = false) {
@@ -685,6 +702,15 @@ final class MacPDFEditorState: ObservableObject {
         else if next == .shape { style = .shapeDefault }
         else if next == .text { style = .textDefault }
         else if next == .highlighter { style.width = 18; style.pressure = false }
+        else if next == .sticker {
+            style = MacPDFStyle()
+            style.width = 32; style.stroke = .init(NSColor(srgbRed: 242/255, green: 157/255, blue: 181/255, alpha: 1))
+            style.pressure = false; style.roundCap = false
+        } else if next == .neon {
+            style = MacPDFStyle()
+            style.width = 4; style.stroke = .init(NSColor(srgbRed: 81/255, green: 232/255, blue: 166/255, alpha: 1))
+            style.pressure = false
+        } else if next == .pen { style = MacPDFStyle() }
         optionsTool = [.shape, .text, .image, .connector].contains(next) || alwaysShowPalette ? next : nil
         canvas?.refreshAnnotations()
     }
@@ -744,6 +770,7 @@ final class MacPDFEditorState: ObservableObject {
             let archive = MacPDFEditArchive(objects: objects.filter { !$0.isTransient }, favorites: favorites, sourceHashes: sourceHashes, baseFileName: nextBaseFileName, detailSourceDigest: detailSourceDigest)
             let data = try encoder.encode(archive)
             try data.write(to: manifest, options: .atomic)
+            didStoreMarkup?()
             if guardsArchiveRevision { guardedArchiveRevision = Self.hash(data) }
             // The atomic manifest is the commit point for base + edit objects.
             // Never overwrite the base referenced by the previous manifest.

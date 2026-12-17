@@ -46,6 +46,8 @@ final class MacPDFEditingView: PDFView, NSTextViewDelegate {
     private var observers: [NSObjectProtocol] = []
     private var historyKeyMonitor: Any?
     private var start: CGPoint?, dragPage: PDFPage?
+    private var stickerTap: (id: UUID, origin: CGPoint)?
+    private var straightInk = false
     private var beforeDrag: [MacPDFObject] = [], samples: [MacPDFPoint] = []
     // Live transforms stay in AppKit. Publish one document edit on mouse-up,
     // instead of invalidating the entire SwiftUI workspace for every property.
@@ -263,6 +265,10 @@ final class MacPDFEditingView: PDFView, NSTextViewDelegate {
                     if event.type == .flagsChanged {
                         if let self, let window = self.window, window.isKeyWindow, event.window === window {
                             self.updateCommandModifier(event.modifierFlags); self.updateHoveredCursor()
+                            if let editor = self.editor, self.draft?.kind == .ink, self.samples.count > 1 {
+                                self.straightInk = event.modifierFlags.contains(.shift)
+                                self.updateInkDraft(editor, page: editor.currentPage)
+                            }
                         }
                         return false
                     }
@@ -549,7 +555,7 @@ final class MacPDFEditingView: PDFView, NSTextViewDelegate {
     }
     func cancelGesture() {
         nativePDFGesture = false
-        transformPreview = nil; routeDrag = nil; draft = nil; start = nil; dragPage = nil; samples = []; moving = false; rotating = false; resizeHandle = nil; connectionDrag = nil; panStart = nil; panOrigin = nil; commandStart = nil; refreshAnnotations()
+        stickerTap = nil; transformPreview = nil; routeDrag = nil; draft = nil; start = nil; dragPage = nil; samples = []; moving = false; rotating = false; resizeHandle = nil; connectionDrag = nil; panStart = nil; panOrigin = nil; commandStart = nil; refreshAnnotations()
     }
     func clearNeonDraft() {
         guard draft?.kind == .ink, draft?.isTransient == true else { return }
@@ -557,6 +563,8 @@ final class MacPDFEditingView: PDFView, NSTextViewDelegate {
         refreshAnnotations()
     }
     override func mouseDown(with event: NSEvent) {
+        stickerTap = nil
+        straightInk = event.modifierFlags.contains(.shift)
         guard let editor else { super.mouseDown(with: event); return }
         if editor.optionsTool != nil { editor.optionsTool = nil }
         nativePDFGesture = false
@@ -568,6 +576,12 @@ final class MacPDFEditingView: PDFView, NSTextViewDelegate {
             return
         }
         let viewPoint = convert(event.locationInWindow, from: nil)
+        if [.view, .select, .sticker].contains(editor.tool), !editor.connectorEnabled,
+           event.modifierFlags.intersection([.shift, .option]).isEmpty,
+           let (page, point) = location(event), let document,
+           let picked = hit(point, page: document.index(for: page)), picked.stickerVisible != nil {
+            stickerTap = (picked.id, viewPoint)
+        }
         if freeNotes?.placeDocument(at: viewPoint) == true
             || ([MacPDFTool.view, .select].contains(editor.tool)
                 && freeNotes?.openDocumentMarker(at: viewPoint) == true) {
@@ -639,9 +653,14 @@ final class MacPDFEditingView: PDFView, NSTextViewDelegate {
             refreshAnnotations(); return
         }
         if activeTool == .eraser { erase(at: point, page: editor.currentPage) }
-        else if [.pen, .highlighter, .neon].contains(activeTool) { editor.selection = []; updateInkDraft(editor, page: editor.currentPage) }
+        else if [.pen, .highlighter, .sticker, .neon].contains(activeTool) { editor.selection = []; updateInkDraft(editor, page: editor.currentPage) }
     }
     override func mouseDragged(with event: NSEvent) {
+        if let tap = stickerTap {
+            let here = convert(event.locationInWindow, from: nil)
+            if hypot(here.x - tap.origin.x, here.y - tap.origin.y) < 4 { return }
+            stickerTap = nil
+        }
         if placingDocument { return }
         if nativePDFGesture { super.mouseDragged(with: event); return }
         if let (x, scale) = commandStart {
@@ -672,11 +691,12 @@ final class MacPDFEditingView: PDFView, NSTextViewDelegate {
         if moving { transformSelection(to: point, from: start); refreshAnnotations(pageOnly: true); return }
         if activeTool == .neon, activeNeonType != .line {
             samples = [samples.first ?? MacPDFPoint(start), MacPDFPoint(point, pressure: pressure(event))]
-        } else if [.pen, .highlighter, .neon].contains(activeTool) {
+        } else if [.pen, .highlighter, .sticker, .neon].contains(activeTool) {
+            straightInk = event.modifierFlags.contains(.shift)
             MacPDFPoint.appendInterpolated(MacPDFPoint(point, pressure: pressure(event)), to: &samples)
         } else { samples.append(MacPDFPoint(point, pressure: pressure(event))) }
         switch activeTool {
-        case .pen, .highlighter, .neon: updateInkDraft(editor, page: editor.currentPage)
+        case .pen, .highlighter, .sticker, .neon: updateInkDraft(editor, page: editor.currentPage)
         case .shape: draft = MacPDFObject(page: editor.currentPage, kind: .shape, bounds: CGRect(x: start.x, y: start.y, width: point.x - start.x, height: point.y - start.y).standardized, style: editor.style, shape: editor.shape); refreshAnnotations(pageOnly: true)
         case .eraser: erase(at: point, page: editor.currentPage)
         case .lasso: updateInteractionOverlay()
@@ -790,9 +810,23 @@ final class MacPDFEditingView: PDFView, NSTextViewDelegate {
             }
             connectionDrag = nil; refreshAnnotations(); return
         }
+        if let tap = stickerTap, let editor, panStart != nil || start != nil {
+            stickerTap = nil
+            cancelGesture()
+            editor.selection = []; editor.menuVisible = false
+            editor.toggleSticker(tap.id); editingCursor.set()
+            return
+        }
         if panStart != nil { panStart = nil; panOrigin = nil; updateCommandModifier(event.modifierFlags); editingCursor.set(); return }
         guard let editor, start != nil else { return }
-        if let draft, [.pen, .highlighter, .neon, .shape].contains(activeTool) {
+        if draft?.kind == .ink, let page = dragPage, event.modifierFlags.contains(.shift),
+           activeTool != .neon || activeNeonType == .line {
+            straightInk = true
+            let end = convert(convert(event.locationInWindow, from: nil), to: page)
+            samples.append(MacPDFPoint(end, pressure: samples.last?.pressure ?? 1))
+            updateInkDraft(editor, page: editor.currentPage)
+        }
+        if let draft, [.pen, .highlighter, .sticker, .neon, .shape].contains(activeTool) {
             self.draft = nil
             if draft.kind == .ink || (draft.bounds.width > 4 && draft.bounds.height > 4) {
                 editor.add(draft)
@@ -824,14 +858,21 @@ final class MacPDFEditingView: PDFView, NSTextViewDelegate {
     private func updateInkDraft(_ editor: MacPDFEditorState, page: Int) {
         var style = editor.style
         if activeTool == .highlighter { style.width = max(12, style.width); style.stroke.a = 0.28; style.pressure = false }
+        if activeTool == .sticker {
+            style.width = min(80, max(12, style.width)); style.stroke.a = 1
+            style.pressure = false; style.dashed = false; style.roundCap = false
+        }
         var points = samples
+        if straightInk, let first = samples.first, let last = samples.last, samples.count > 1 {
+            points = [first, last]
+        }
         if activeTool == .neon, activeNeonType == .box, let first = samples.first, let last = samples.last {
             let rect = CGRect(x: first.x, y: first.y, width: last.x - first.x, height: last.y - first.y).standardized
             points = (Self.corners(rect) + [CGPoint(x: rect.minX, y: rect.minY)]).map { MacPDFPoint($0) }
         }
         let padding = activeTool == .neon ? max(style.width * 6, activeNeonType == .arrow ? 12 : 0) : style.width
         let box = points.reduce(CGRect.null) { $0.union(CGRect(origin: $1.cgPoint, size: CGSize(width: 0.1, height: 0.1))) }.insetBy(dx: -padding, dy: -padding)
-        draft = MacPDFObject(page: page, kind: .ink, bounds: box, style: style, points: points, isTransient: activeTool == .neon, neonType: activeTool == .neon ? activeNeonType : nil); refreshAnnotations(pageOnly: true)
+        draft = MacPDFObject(page: page, kind: .ink, bounds: box, style: style, points: points, stickerVisible: activeTool == .sticker ? true : nil, isTransient: activeTool == .neon, neonType: activeTool == .neon ? activeNeonType : nil); refreshAnnotations(pageOnly: true)
     }
     private func erase(at point: CGPoint, page: Int) {
         guard let editor else { return }

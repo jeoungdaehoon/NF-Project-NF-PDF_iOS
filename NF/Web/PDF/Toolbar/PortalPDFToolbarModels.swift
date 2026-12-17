@@ -568,6 +568,7 @@ enum PortalPDFMarkupTool: String, CaseIterable, Identifiable {
     case pen
     /// 노란색 반투명 굵은 선을 그리는 형광펜 도구입니다.
     case highlighter
+    case sticker
     /// 선택 색상의 발광 효과를 표시하고 10초 동안 입력이 없으면 모두 사라지는 임시 네온 펜입니다.
     case neon
     /// 선택한 주석을 삭제하는 지우개 도구입니다.
@@ -587,14 +588,14 @@ enum PortalPDFMarkupTool: String, CaseIterable, Identifiable {
     /// iPad에는 손가락 손글씨와 Apple Pencil을 모두 표시하고 iPhone에는 기존 펜만 표시합니다.
     static var visibleTools: [PortalPDFMarkupTool] {
         if UIDevice.current.userInterfaceIdiom == .pad {
-            return [.view, .handwriting, .pen, .highlighter, .neon, .eraser, .lasso, .box, .text, .image]
+            return [.view, .handwriting, .pen, .highlighter, .sticker, .neon, .eraser, .lasso, .box, .text, .image]
         }
-        return [.view, .pen, .highlighter, .neon, .eraser, .lasso, .box, .text, .image]
+        return [.view, .pen, .highlighter, .sticker, .neon, .eraser, .lasso, .box, .text, .image]
     }
 
     /// 손가락 손글씨와 Apple Pencil 모드가 공유하는 자유선 편집 기능인지 여부입니다.
     var isInkTool: Bool {
-        self == .handwriting || self == .pen || self == .highlighter || self == .neon
+        self == .handwriting || self == .pen || self == .highlighter || self == .sticker || self == .neon
     }
 
     /// PDF 화면에서 이미지·박스·텍스트를 타입과 관계없이 바로 선택할 수 있는 편집 모드입니다.
@@ -613,8 +614,10 @@ enum PortalPDFMarkupTool: String, CaseIterable, Identifiable {
             return UIDevice.current.userInterfaceIdiom == .pad ? "팬슬" : "펜"
         case .highlighter:
             return "형광펜"
+        case .sticker:
+            return "스티커"
         case .neon:
-            return "네온 펜"
+            return "네온"
         case .eraser:
             return "지우기"
         case .lasso:
@@ -639,6 +642,8 @@ enum PortalPDFMarkupTool: String, CaseIterable, Identifiable {
             return "pencil.tip"
         case .highlighter:
             return "highlighter"
+        case .sticker:
+            return "bandage"
         case .neon:
             return "light.beacon.max"
         case .eraser:
@@ -665,6 +670,7 @@ enum PortalPDFPencilDoubleTapTool: String, CaseIterable, Identifiable {
     case eraser
     case handwriting
     case highlighter
+    case sticker
     case lasso
     case box
     case text

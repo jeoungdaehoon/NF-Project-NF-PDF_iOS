@@ -6,12 +6,14 @@ import WebKit
 @MainActor
 final class LiveDetailPDF: NSObject, WKScriptMessageHandlerWithReply {
     static let bridgeName = "NFAppleLiveDetailPDF"
-    private static let maximumBytes = 12 * 1024 * 1024
+    private static let maximumBytes = 64 * 1024 * 1024
 
     private struct Session {
         let token: String
         let origin: URL
         let file: URL
+        let account: String
+        let document: String
         var revision: String
     }
 
@@ -52,6 +54,10 @@ final class LiveDetailPDF: NSObject, WKScriptMessageHandlerWithReply {
         let contentWidth, contentHeight: Double
     }
 
+    var syncData: ((URL,Data) throws -> Data)?
+    var applySync: ((URL,Data,Data) throws -> Data)?
+    private weak var syncView: WKWebView?
+    private var upload: Task<Void,Never>?
     var backgroundTiles: ((URL, Data) throws -> [[String: Any]])?
     var openNativeEditor: ((URL, Data) throws -> Void)?
     var updateNativeViewport: ((NativeViewport) -> Void)?
@@ -164,7 +170,19 @@ final class LiveDetailPDF: NSObject, WKScriptMessageHandlerWithReply {
         let directory = URL.applicationSupportDirectory.appendingPathComponent("NF/LiveDetailPDF", isDirectory: true)
         let key = Self.digest(Data("\(origin.absoluteString)\n\(account)\n\(document)".utf8))
         let file = directory.appendingPathComponent(key).appendingPathExtension("json")
-        let saved = try Self.savedData(at: file)
+        let local = try Self.savedData(at: file)
+        let saved: Data
+        do {
+            saved = try await exchange(webView,file:file,account:account,document:document,saved:local,pull:true)
+        } catch {
+            try Task.checkCancellation()
+            guard webView.url == pageURL else { return }
+            saved = try Self.savedData(at:file)
+            _ = try? await webView.callAsyncJavaScript("window.nfMarkupSync?.notice(); return true;",
+                arguments:[:], in:nil, contentWorld:.page)
+        }
+        try Task.checkCancellation()
+        guard webView.url == pageURL else { return }
         if let background {
             let native = file.deletingPathExtension().appendingPathExtension("native")
             let tiles = try backgroundTiles?(native, saved) ?? []
@@ -179,7 +197,8 @@ final class LiveDetailPDF: NSObject, WKScriptMessageHandlerWithReply {
         }
         let token = UUID().uuidString
         let revision = Self.digest(saved)
-        session = Session(token: token, origin: origin, file: file, revision: revision)
+        session = Session(token: token, origin: origin, file: file, account: account, document: document, revision: revision)
+        syncView = webView
         nativeZoom = NativeZoomQueue()
         nativeWebView = openNativeEditor == nil ? nil : webView
         do {
@@ -214,11 +233,18 @@ final class LiveDetailPDF: NSObject, WKScriptMessageHandlerWithReply {
             return
         }
         if body["closed"] as? Bool == true {
-            session = nil
-            nativeWebView = nil
-            nativeZoom = NativeZoomQueue()
-            closeNativeEditor?()
-            replyHandler(true, nil)
+            upload?.cancel()
+            Task { @MainActor in
+                await uploadNow()
+                if session?.token == current.token {
+                    session = nil
+                    nativeWebView = nil
+                    syncView = nil
+                    nativeZoom = NativeZoomQueue()
+                    closeNativeEditor?()
+                }
+                replyHandler(true,nil)
+            }
             return
         }
         if nativeWebView === message.webView, body["prepareNativeClose"] as? Bool == true {
@@ -291,12 +317,64 @@ final class LiveDetailPDF: NSObject, WKScriptMessageHandlerWithReply {
             }
             current.revision = digest
             session = current
+            if syncData == nil { scheduleUpload() }
             replyHandler(true, nil)
         } catch {
             replyHandler(nil, "주석을 기기에 저장하지 못했습니다.")
         }
     }
 
+    // Exchange with the authenticated, same-origin portal. If offline, the
+    // on-device copy remains authoritative for unsent changes on the next open.
+    private func exchange(_ webView: WKWebView, file: URL, account: String, document: String,
+                          saved: Data, pull: Bool) async throws -> Data {
+        let native = file.deletingPathExtension().appendingPathExtension("native")
+        let manifest = native.appendingPathComponent("edits.plist")
+        let previous = pull ? try? Data(contentsOf:manifest) : nil
+        let payload = try syncData?(native,saved) ?? saved
+        let platform = syncData == nil ? "ios" : "mac"
+        let page = webView.url
+        let result = try await webView.callAsyncJavaScript(
+            "return await window.nfMarkupSync?.exchange({user,path,platform,payload,pull,fresh}) || '';",
+            arguments:["user":account,"path":document,"platform":platform,"payload":String(decoding:payload,as:UTF8.self),
+                       "pull":pull,"fresh":pull && previous == nil && !FileManager.default.fileExists(atPath:file.path)],
+            in:nil,contentWorld:.page)
+        try Task.checkCancellation()
+        guard pull, page == webView.url, let raw = result as? String, !raw.isEmpty else { return saved }
+        let response = Data(raw.utf8)
+        guard var obj = try JSONSerialization.jsonObject(with:response) as? [String:Any],
+              let token = obj.removeValue(forKey:"token") as? String,
+              obj["annotations"] is [Any], try Self.savedData(at:file) == saved,
+              previous == (try? Data(contentsOf:manifest)) else { throw CocoaError(.fileReadUnknown) }
+        obj.removeValue(forKey:"keep")
+        let merged = try applySync?(native,saved,response) ?? JSONSerialization.data(withJSONObject:obj)
+        guard merged.count <= Self.maximumBytes else { throw CocoaError(.fileReadTooLarge) }
+        let folder = file.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        let backup = file.appendingPathExtension("before-sync")
+        if FileManager.default.fileExists(atPath:file.path) && !FileManager.default.fileExists(atPath:backup.path) {
+            try FileManager.default.copyItem(at:file,to:backup)
+        }
+        try merged.write(to:file,options:.atomic)
+        let applied = try syncData?(native,merged) ?? merged
+        _ = try? await webView.callAsyncJavaScript("await window.nfMarkupSync?.confirm(token,applied);return true;",
+                        arguments:["token":token,"applied":String(decoding:applied,as:UTF8.self)],in:nil,contentWorld:.page)
+        return merged
+    }
+
+    func scheduleUpload() {
+        upload?.cancel()
+        upload = Task { [weak self] in
+            try? await Task.sleep(nanoseconds:600_000_000)
+            if !Task.isCancelled { await self?.uploadNow() }
+        }
+    }
+
+    private func uploadNow() async {
+        guard let s = session, let view = syncView, let url = view.url,
+              Self.isSameOrigin(url,s.origin), let saved = try? Self.savedData(at:s.file) else { return }
+        _ = try? await exchange(view,file:s.file,account:s.account,document:s.document,saved:saved,pull:false)
+    }
     private static func savedData(at url: URL) throws -> Data {
         do {
             let data = try Data(contentsOf: url)

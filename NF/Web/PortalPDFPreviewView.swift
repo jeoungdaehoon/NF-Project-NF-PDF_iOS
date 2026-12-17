@@ -234,6 +234,10 @@ struct PortalPDFPreviewView: View {
     /// 펜의 굵기 적용 방식입니다. 선택값은 다음 실행에도 유지합니다.
     @AppStorage("nf.pdf.pen.type") var selectedPenTypeRawValue: String = PortalPDFPenType.fixed.rawValue
     /// 형광펜의 굵기입니다. 기존 형광펜 기본 굵기인 18pt를 최소값으로 유지합니다.
+    @State var customStickerColors: [String: Color] = [:]
+    @AppStorage("nf.pdf.sticker.pattern") var stickerPattern: PDFStickerPattern = .flower
+    @AppStorage("nf.pdf.sticker.roundness") var stickerRoundness: Double = 40
+    @AppStorage("nf.pdf.sticker.line.width") var stickerLineWidthRaw: Double = 32
     @AppStorage("nf.pdf.highlighter.line.width") var highlighterLineWidthRaw: Double = 18
     /// 형광펜 시작·끝 부분의 라운드 형태입니다.
     @AppStorage("nf.pdf.highlighter.cap") var selectedHighlighterCapRawValue: String = PortalPDFHighlighterCap.round.rawValue
@@ -496,6 +500,7 @@ struct PortalPDFPreviewView: View {
         .toolbarBackground(pdfWorkspaceBackgroundColor, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(portalTheme.colorScheme, for: .navigationBar)
+        .accentColor(portalTheme.accentColor)
         .tint(portalTheme.accentColor)
         .toolbar {
             if showsPDFNavigationControls {
@@ -1390,6 +1395,7 @@ struct PortalPDFPreviewView: View {
         .frame(width: 300, height: 520)
         .scrollBounceBehavior(.basedOnSize)
         .presentationBackground(portalTheme.surfaceColor)
+        .accentColor(portalTheme.accentColor)
         .tint(portalTheme.accentColor)
         .presentationCompactAdaptation(.popover)
     }

@@ -394,6 +394,7 @@ extension PortalPDFPreviewView {
 
         selectedPenTypeRawValue = PortalPDFPenType.fixed.rawValue
         highlighterLineWidthRaw = 18
+        stickerLineWidthRaw = 32
         selectedHighlighterCapRawValue = PortalPDFHighlighterCap.round.rawValue
         eraserSizeRaw = 24
         pencilDoubleTapToolRawValue = PortalPDFPencilDoubleTapTool.eraser.rawValue
@@ -437,7 +438,7 @@ extension PortalPDFPreviewView {
             let space = isMarkupToolbarVertical ? markupToolbarContainerSize.height :
                 max(frame.minY, markupToolbarContainerSize.height - frame.maxY)
             return min(desired, max(100, space - 12))
-        case .pen, .handwriting, .highlighter, .neon:
+        case .pen, .handwriting, .highlighter, .sticker, .neon:
             return currentPenOptionPanelSize.height
         case .view, .lasso:
             return 0
