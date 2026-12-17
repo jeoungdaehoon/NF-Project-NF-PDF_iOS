@@ -688,7 +688,12 @@ final class MacPDFEditingView: PDFView, NSTextViewDelegate {
         return (1...20).contains(value) ? CGFloat(value) : 2
     }
 
+    private var guidesEnabled: Bool {
+        UserDefaults.standard.object(forKey: "nf.markup.guides") as? Bool ?? true
+    }
+
     var guideBounds: CGRect? {
+        guard guidesEnabled else { return nil }
         if moving && resizeHandle == nil && !rotating && transformPreview != nil { return selectionBounds() }
         if draft?.kind == .shape { return draft?.bounds }
         return nil
@@ -730,6 +735,13 @@ final class MacPDFEditingView: PDFView, NSTextViewDelegate {
             let step = moveStep
             delta = CGPoint(x: (delta.x / step).rounded() * step, y: (delta.y / step).rounded() * step)
             if delta == .zero { transformPreview = nil; return }
+            // Keep keyboard nudges exact. Drag from the original bounds so leaving a guide releases it.
+            if moving, guidesEnabled, let viewport = liveSurface?.viewport {
+                let correction = MarkupAlignment.offset(rect.offsetBy(dx: delta.x, dy: delta.y),
+                    targets: MarkupAlignment.targets(beforeDrag, excluding: editor.selection), scale: CGFloat(viewport.scale))
+                delta.x += correction.x
+                delta.y += correction.y
+            }
         }
         func transformed(_ p: CGPoint) -> CGPoint {
             let x = (p.x - center.x) * sx, y = (p.y - center.y) * sy

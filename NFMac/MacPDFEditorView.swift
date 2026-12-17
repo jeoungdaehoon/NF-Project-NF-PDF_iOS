@@ -29,6 +29,7 @@ struct MacPDFWorkspace: View {
 }
 
 struct MacPDFEditorView: View {
+    @AppStorage("nf.markup.guides") private var markupGuides = true
     @AppStorage("nf.markup.moveStep") private var moveStep = 2
     @StateObject private var freeNotes = PDFNoteWorkspaceState(origin: URL(string: MacPortalConfig.origin)!)
     @AppStorage(MacPortalPreferences.appearanceKey) private var appearance = MacPortalAppearance.system
@@ -309,6 +310,11 @@ struct MacPDFEditorView: View {
                 }.frame(width: 32, height: 30)
                 if let liveSurface {
                     MacPDFLiveBodyEditButton(surface: liveSurface, state: state, freeNotes: freeNotes)
+                    MacPDFToolPaletteButton(toolID: "ruler", title: "자 및 정렬 가이드", symbol: "ruler",
+                                            isSelected: markupGuides, tooltip: "자 및 자동 정렬 켜기·끄기", onOffValue: true) {
+                        markupGuides.toggle()
+                        state.canvas?.refreshAnnotations(pageOnly: true)
+                    }
                     MacPDFLiveTools(surface: liveSurface, state: state)
                 }
     }

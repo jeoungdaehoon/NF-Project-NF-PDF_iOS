@@ -73,6 +73,9 @@
     more: 'M4 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0M11 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0M18 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0',
     front: 'M2 12l10 5 10-5M2 17l10 5 10-5M2 7l10-5 10 5-10 5zM7 7h10M10 5.5h4M10 8.5h4',
     back: 'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5M5 16l7 3.5 7-3.5',
+    ruler: 'M2 16L16 2l6 6L8 22zM6 12l3 3M10 8l2 2M14 4l3 3',
+    assign: 'M5 12l4 4L19 6',
+    unassign: 'M4 12h16',
     list: 'M8 6h13M8 12h13M8 18h13M3 6h.1M3 12h.1M3 18h.1',
     dismiss: 'M6 6l12 12M6 18 18 6',
     trash: 'M3 6h18M8 6V3h8v3M5 6l1 15h12l1-15m-9 4v7m4-7v7',
@@ -308,6 +311,15 @@
   const redoButton = button('redo', 'PDF 다시 실행', () => restore(next, previous));
   const minus = button('minus', '상세페이지 축소', () => changeZoom(zoom / 1.25));
   const plus = button('plus', '상세페이지 확대', () => changeZoom(zoom * 1.25));
+  let guides = true;
+  try { guides = localStorage.getItem('nf.markup.guides') !== 'false'; } catch {}
+  const ruler = button('ruler', '자 및 정렬 가이드', () => {
+    guides = !guides;
+    ruler.setAttribute('aria-pressed', String(guides));
+    try { localStorage.setItem('nf.markup.guides', String(guides)); } catch {}
+    if (!guides) preview.querySelector('[data-markup-guides]')?.remove();
+  });
+  ruler.setAttribute('aria-pressed', String(guides));
   const supportedTools = new Map([
     ['view', '원본 보기·편집'], ['hand', '손 도구'], ['select', '선택'], ['pen', '펜'],
     ['handwriting', '손글씨'], ['highlighter', '형광펜'], ['neon', '네온'], ['eraser', '지우개'],
@@ -383,14 +395,26 @@
     const row = button(side, '마크업 활성화 ' + title, () => {
       showPopover();
       more.focus({ preventScroll: true });
-      if (gesture || !selected) return;
-      change(objects.map(item => item.id !== selected ? item :
-        { ...item, markupLayer: item.markupLayer === side ? undefined : side }));
+      setPlacement(side);
     }, layerMenu);
     row.setAttribute('data-popup-menu-row', '');
     row.append(document.createTextNode(title));
     placements.set(side, row);
   }
+
+  function setPlacement(side) {
+    const mark = objects.find(item => item.id === selected);
+    if (gesture || !mark || mark.markupLayer === side) return;
+    change(objects.map(item => item === mark ? { ...item, markupLayer: side } : item));
+  }
+  const assignment = button('assign', '지정', () => {
+    showPopover();
+    more.focus({ preventScroll: true });
+    setPlacement(objects.find(item => item.id === selected)?.markupLayer ? undefined : 'front');
+  }, layerMenu);
+  assignment.setAttribute('data-popup-menu-row', '');
+  const assignmentLabel = document.createTextNode('');
+  assignment.append(assignmentLabel);
 
   popoverHeader(toolMenu, '도구 지원', menuToggle);
   for (const [key, label] of supportedTools) {
@@ -543,6 +567,10 @@
     redoButton.disabled = !next.length;
     remove.hidden = more.hidden = !selected;
     const placement = selected && objects.find(item => item.id === selected)?.markupLayer;
+    assignmentLabel.data = placement ? '미지정' : '지정';
+    assignment.title = '마크업 활성화 ' + assignmentLabel.data;
+    assignment.setAttribute('aria-label', assignment.title);
+    assignment.querySelector('path').setAttribute('d', placement ? icons.unassign : icons.assign);
     for (const [side, row] of placements) row.setAttribute('aria-pressed', String(side === placement));
     if (!selected && !layerMenu.hidden) showPopover();
     minus.disabled = zoom <= 1;
@@ -839,7 +867,7 @@
     change(objects.filter(object => object.id !== id && object.source !== id && object.target !== id));
   }
   function newObject(kind, rect) {
-    return { id: crypto.randomUUID(), kind, color, width: lineWidth, ...rect };
+    return { id: crypto.randomUUID(), kind, markupLayer: 'front', color, width: lineWidth, ...rect };
   }
   function point(event) {
     const rect = layer.getBoundingClientRect();
@@ -864,29 +892,57 @@
   function resizeCorners(rect) {
     return [[rect.x, rect.y], [rect.x + rect.w, rect.y], [rect.x, rect.y + rect.h], [rect.x + rect.w, rect.y + rect.h]];
   }
+  function snapOffset(r, others, zoom) {
+    const radius = 4 / zoom;
+    let dx = Infinity, dy = Infinity;
+    for (const b of others) {
+      for (const f of [0, .5, 1]) {
+        for (const k of [0, .5, 1]) {
+          const x = b.x + k*b.w - (r.x + f*r.w);
+          const y = b.y + k*b.h - (r.y + f*r.h);
+          if (Math.abs(x) < Math.abs(dx)) dx = x;
+          if (Math.abs(y) < Math.abs(dy)) dy = y;
+        }
+      }
+    }
+    if (Math.abs(dx) > radius) dx = 0;
+    let above = Infinity, below = Infinity;
+    for (const b of others) {
+      if (b.x+b.w < r.x+dx || b.x > r.x+dx+r.w) continue;
+      if (b.y+b.h <= r.y) above = Math.min(above, r.y-b.y-b.h);
+      if (b.y >= r.y+r.h) below = Math.min(below, b.y-r.y-r.h);
+    }
+    const center = (below - above) / 2;
+    if (Math.abs(center) < Math.abs(dy)) dy = center;
+    return { dx, dy: Math.abs(dy) <= radius ? dy : 0 };
+  }
+
   function drawGuides(layer, r, others, left, top, width, height, zoom) {
     const group = svg('g', { 'pointer-events': 'none', 'data-markup-guides': '', transform: 'translate(' + left + ' ' + top + ') scale(' + (1/zoom) + ')' });
     const cyan = '#44dfff', pink = '#ff4caa';
-    const line = (x1,y1,x2,y2,stroke) => group.append(svg('line', {x1,y1,x2,y2,stroke,'stroke-width':1}));
+    const line = (x1,y1,x2,y2,stroke) => group.append(svg('line', {x1,y1,x2,y2,stroke,'stroke-width':stroke === 'white' ? 1 : .5}));
     const label = (x,y,value,fill='white') => {
       const text = svg('text', {x,y,fill,'font-size':10,'font-family':'system-ui','paint-order':'stroke',stroke:'#15171c','stroke-width':3});
       text.textContent = value;
       group.append(text);
     };
     const X = x => (x-left)*zoom, Y = y => (y-top)*zoom;
+    const vertical = new Set(), horizontal = new Set();
     line(X(r.x),0,X(r.x),height,cyan);
     line(0,Y(r.y),width,Y(r.y),cyan);
     let above = Infinity, below = Infinity;
     for (const b of others) {
       for (const f of [0,.5,1]) {
         const y = r.y + f*r.h, x = r.x + f*r.w;
-        if ([0,.5,1].some(k=>Math.abs(y-b.y-k*b.h)<.51)) line(0,Y(y),width,Y(y),pink);
-        if ([0,.5,1].some(k=>Math.abs(x-b.x-k*b.w)<.51)) line(X(x),0,X(x),height,pink);
+        if ([0,.5,1].some(k=>Math.abs(y-b.y-k*b.h)<.51)) horizontal.add(y);
+        if ([0,.5,1].some(k=>Math.abs(x-b.x-k*b.w)<.51)) vertical.add(x);
       }
       if (b.x+b.w < r.x || b.x > r.x+r.w) continue;
       if (b.y+b.h <= r.y) above = Math.min(above,r.y-b.y-b.h);
       if (b.y >= r.y+r.h) below = Math.min(below,b.y-r.y-r.h);
     }
+    for (const x of vertical) line(X(x),0,X(x),height,pink);
+    for (const y of horizontal) line(0,Y(y),width,Y(y),pink);
     if (Math.abs(above-below)<.51) {
       const x = X(r.x+r.w/2);
       for (const [a,b] of [[Y(r.y-above),Y(r.y)],[Y(r.y+r.h),Y(r.y+r.h+below)]]) {
@@ -926,10 +982,18 @@
     }
     const [x, y] = p;
     const [startX, startY] = g.start;
+    const targets = guides && (g.kind === 'move' || g.kind === 'shape')
+      ? objects.filter(o => o !== g.original && o.kind !== 'connector').map(box) : [];
     let dx = x - startX, dy = y - startY;
     if (g.kind === 'move') {
       dx = Math.round(dx / moveStep) * moveStep;
       dy = Math.round(dy / moveStep) * moveStep;
+      if (guides && (dx || dy)) {
+        const rect = box(g.original);
+        const offset = snapOffset({ ...rect, x: rect.x + dx, y: rect.y + dy }, targets, zoom);
+        dx += offset.dx;
+        dy += offset.dy;
+      }
     }
     if (g.kind === 'resize') {
       const rect = box(g.original);
@@ -956,9 +1020,9 @@
       if (g.draft.points.length < 16000 && Math.hypot(x - last[0], y - last[1]) > .35) g.draft.points.push(p);
     }
     if (g.draft) preview.replaceChildren(renderObject(g.draft));
-    if (g.kind === 'move' || g.kind === 'shape') {
+    if (guides && (g.kind === 'move' || g.kind === 'shape')) {
       const frame = visibleBodyFrame();
-      drawGuides(preview, box(g.draft), objects.filter(o => o !== g.original && o.kind !== 'connector').map(box),
+      drawGuides(preview, box(g.draft), targets,
         (body.scrollLeft + frame.left - frame.originX) / zoom, (body.scrollTop + frame.top - frame.originY) / zoom,
         frame.right - frame.left, frame.bottom - frame.top, zoom);
     }

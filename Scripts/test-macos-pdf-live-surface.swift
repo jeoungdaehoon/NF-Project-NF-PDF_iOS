@@ -10,6 +10,12 @@ import SwiftUI
 @main struct LiveDetailPDFSurfaceRegression {
     @MainActor static func main() throws {
         try testZoomQueue()
+        let rect = CGRect(x: 103, y: -130, width: 50, height: 30)
+        let targets = [CGRect(x: 100, y: -77, width: 50, height: 30), CGRect(x: 100, y: -180, width: 50, height: 30)]
+        guard MarkupAlignment.offset(rect, targets: targets, scale: 1) == CGPoint(x: -3, y: 1.5),
+              MarkupAlignment.offset(rect, targets: [targets[0]], scale: 2) == .zero,
+              MarkupAlignment.offset(rect, targets: [CGRect(x: 155, y: -102, width: 60, height: 40)], scale: 1) == CGPoint(x: 2, y: -2)
+        else { throw failure("Incorrect edge, spacing, or zoom snap") }
         NSApplication.shared.setActivationPolicy(.prohibited)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("nf-live-pdf-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -51,6 +57,7 @@ import SwiftUI
         let marks = [50, 150, 250].map { x in
             MacPDFObject(page: 0, kind: .shape, bounds: CGRect(x: x, y: -230, width: 60, height: 30))
         }
+        guard marks.allSatisfy({ $0.markupLayer == .front }) else { throw failure("Missing front default") }
         editor.objects = marks
         editor.selectObjects([marks[0].id], showMenu: true)
         editor.selectionViewRect = CGRect(x: 50, y: 200, width: 60, height: 30)
@@ -59,16 +66,27 @@ import SwiftUI
         more.performClick(nil)
         RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         let popups = NSApp.windows.compactMap { $0.contentView }
-        guard let front = popups.compactMap({ button("pdf.object.markup.front", in: $0) }).first,
+        guard let assignment = popups.compactMap({ button("pdf.object.markup.assignment", in: $0) }).first,
+              popups.contains(where: { button("pdf.object.markup.front", in: $0) != nil }),
               popups.contains(where: { button("pdf.object.markup.back", in: $0) != nil }),
               popups.contains(where: { button("pdf.object.front", in: $0) != nil }) else {
             throw failure("Missing object order or activation actions")
         }
-        front.performClick(nil)
-        guard editor.selectionUses(.front) else { throw failure("Bubble did not set the selected layer") }
+        assignment.performClick(nil)
+        guard !editor.selectionIsAssigned else { throw failure("Bubble did not unassign") }
         editor.selectObjects([marks[1].id], showMenu: false)
-        editor.toggleMarkupLayer(.back)
-        editor.toggleMarkupLayer(.back)
+        editor.setMarkupLayer(.back)
+        editor.selectObjects([marks[0].id, marks[1].id], showMenu: false)
+        editor.toggleMarkupAssignment()
+        guard editor.selectionIsAssigned, editor.objects[0].markupLayer == .front,
+              editor.objects[1].markupLayer == .back else { throw failure("Mixed assignment changed an existing layer") }
+        editor.selectObjects([marks[2].id], showMenu: false)
+        editor.toggleMarkupAssignment()
+        editor.duplicateSelected()
+        guard editor.selectionUses(.front) else { throw failure("Duplicate must default to front") }
+        editor.undo()
+        editor.selectObjects([marks[1].id], showMenu: false)
+        editor.toggleMarkupAssignment()
         guard editor.selected?.markupLayer == nil else { throw failure("Failed to clear activation") }
         editor.undo()
         guard editor.objects[1].markupLayer == .back, editor.objects[2].markupLayer == nil, editor.persist() else {
@@ -111,6 +129,7 @@ import SwiftUI
 
     @MainActor static func checkToolbar(in host: NSView, surface: MacPDFLiveSurface) throws {
         guard let rotate = button("pdf.toolbar.rotate", in: host),
+              button("pdf.tool.ruler", in: host) != nil,
               let edit = button("pdf.tool.editBody", in: host),
               let exit = button("pdf.live.exit", in: host),
               let next = button("pdf.toolbar.next", in: host), next.isEnabled,

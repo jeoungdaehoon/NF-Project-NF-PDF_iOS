@@ -157,6 +157,10 @@ struct MacPDFObjectMenu: View {
                 section("마크업 활성화")
                 placement("최상단", "square.on.square", .front)
                 placement("최하단", "square.on.square.dashed", .back)
+                let assigned = state.selectionIsAssigned
+                item(assigned ? "미지정" : "지정", assigned ? "eye.slash" : "eye", id: "markup.assignment") {
+                    state.toggleMarkupAssignment()
+                }
             }
             Divider().padding(.vertical, 6)
             item("닫기", "xmark", id: "close") { state.menuVisible = false }
@@ -166,7 +170,7 @@ struct MacPDFObjectMenu: View {
 
     private func placement(_ title: String, _ symbol: String, _ layer: MacPDFObject.MarkupLayer) -> some View {
         item(title, symbol, id: "markup.\(layer.rawValue)", checked: state.selectionUses(layer)) {
-            state.toggleMarkupLayer(layer)
+            state.setMarkupLayer(layer)
         }
     }
 

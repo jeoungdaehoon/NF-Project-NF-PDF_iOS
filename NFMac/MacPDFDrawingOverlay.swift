@@ -1,6 +1,39 @@
 import AppKit
 import PDFKit
 
+enum MarkupAlignment {
+    static func targets(_ objects: [MacPDFObject], excluding selection: Set<UUID>) -> [CGRect] {
+        objects.compactMap { object in
+            guard !selection.contains(object.id), object.kind != .connector, !object.isTransient else { return nil }
+            if object.kind == .ink { return object.bounds }
+            return MacPDFObjectRenderer.corners(object).reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
+        }
+    }
+
+    static func offset(_ rect: CGRect, targets: [CGRect], scale: CGFloat) -> CGPoint {
+        let radius = 4 / max(0.01, scale)
+        var dx = CGFloat.infinity, dy = CGFloat.infinity
+        for b in targets {
+            for x in [rect.minX, rect.midX, rect.maxX] {
+                for goal in [b.minX, b.midX, b.maxX] where abs(goal - x) < abs(dx) { dx = goal - x }
+            }
+            for y in [rect.minY, rect.midY, rect.maxY] {
+                for goal in [b.minY, b.midY, b.maxY] where abs(goal - y) < abs(dy) { dy = goal - y }
+            }
+        }
+        if abs(dx) > radius { dx = 0 }
+        let moved = rect.offsetBy(dx: dx, dy: 0)
+        var above = CGFloat.infinity, below = CGFloat.infinity
+        for b in targets where b.maxX >= moved.minX && b.minX <= moved.maxX {
+            if b.minY >= moved.maxY { above = min(above, b.minY - moved.maxY) }
+            if b.maxY <= moved.minY { below = min(below, moved.minY - b.maxY) }
+        }
+        let center = (above - below) / 2
+        if abs(center) < abs(dy) { dy = center }
+        return CGPoint(x: dx, y: abs(dy) <= radius ? dy : 0)
+    }
+}
+
 /// PDFKit renders the original document. This transparent AppKit view renders
 /// editable objects without mutating PDFKit annotation caches on every drag.
 final class MacPDFDrawingOverlay: NSView {
@@ -39,7 +72,7 @@ final class MacPDFDrawingOverlay: NSView {
         if !isFlipped { context.translateBy(x: 0, y: height); context.scaleBy(x: 1, y: -1) }
         func line(_ x: CGFloat, _ y: CGFloat, _ u: CGFloat, _ v: CGFloat, _ color: NSColor) {
             context.setStrokeColor(color.cgColor)
-            context.setLineWidth(1)
+            context.setLineWidth(color == .white ? 1 : 0.5)
             context.move(to: CGPoint(x: x, y: y))
             context.addLine(to: CGPoint(x: u, y: v))
             context.strokePath()
@@ -57,18 +90,20 @@ final class MacPDFDrawingOverlay: NSView {
         line(x, 0, x, height, accent)
         line(0, y, width, y, accent)
         var above: CGFloat?, below: CGFloat?
-        for object in canvas.renderingObjects where !editor.selection.contains(object.id) && object.kind != .connector && !object.isTransient {
-            let b = MacPDFObjectRenderer.corners(object).reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
+        var horizontal = Set<CGFloat>(), vertical = Set<CGFloat>()
+        for b in MarkupAlignment.targets(canvas.renderingObjects, excluding: editor.selection) {
             for a in [rect.minY, rect.midY, rect.maxY] where [b.minY, b.midY, b.maxY].contains(where: { abs($0 - a) < 0.51 }) {
-                line(0, -a * scale - sy, width, -a * scale - sy, match)
+                horizontal.insert(a)
             }
             for a in [rect.minX, rect.midX, rect.maxX] where [b.minX, b.midX, b.maxX].contains(where: { abs($0 - a) < 0.51 }) {
-                line(a * scale - sx, 0, a * scale - sx, height, match)
+                vertical.insert(a)
             }
             guard b.maxX >= rect.minX, b.minX <= rect.maxX else { continue }
             if b.minY >= rect.maxY { above = min(above ?? .infinity, b.minY - rect.maxY) }
             if b.maxY <= rect.minY { below = min(below ?? .infinity, rect.minY - b.maxY) }
         }
+        for a in horizontal { line(0, -a * scale - sy, width, -a * scale - sy, match) }
+        for a in vertical { line(a * scale - sx, 0, a * scale - sx, height, match) }
         if let a = above, let b = below, abs(a - b) < 0.51 {
             let mid = rect.midX * scale - sx, bottom = -rect.minY * scale - sy
             for (start, end) in [(y - a * scale, y), (bottom, bottom + b * scale)] {

@@ -165,7 +165,7 @@ struct MacPDFObject: Codable, Identifiable, Equatable {
     var connectorOffset: MacPDFPoint?
     enum MarkupLayer: String, Codable { case front, back }
     // Unassigned objects remain editable but aren't overlaid on the document.
-    var markupLayer: MarkupLayer?
+    var markupLayer: MarkupLayer? = .front
     var isTransient = false
     var neonType: MacPDFNeonType?
 }
@@ -444,7 +444,7 @@ final class MacPDFEditorState: ObservableObject {
     func duplicateSelected() {
         let selectedObjects = objects.filter { selection.contains($0.id) && !$0.isTransient }
         var copies = selectedObjects.map { object -> MacPDFObject in
-            var copy = object; copy.id = UUID(); copy.markupLayer = nil; copy.bounds = copy.bounds.offsetBy(dx: 18, dy: -18)
+            var copy = object; copy.id = UUID(); copy.markupLayer = .front; copy.bounds = copy.bounds.offsetBy(dx: 18, dy: -18)
             copy.points = copy.points.map { MacPDFPoint($0.cgPoint.applying(CGAffineTransform(translationX: 18, y: -18)), pressure: $0.pressure) }
             return copy
         }
@@ -456,9 +456,18 @@ final class MacPDFEditorState: ObservableObject {
         !selection.isEmpty && objects.lazy.filter { self.selection.contains($0.id) }.allSatisfy { $0.markupLayer == layer }
     }
 
-    func toggleMarkupLayer(_ layer: MacPDFObject.MarkupLayer) {
-        let value = selectionUses(layer) ? nil : layer
-        updateSelected { $0.markupLayer = value }
+    var selectionIsAssigned: Bool {
+        !selection.isEmpty && !objects.contains { selection.contains($0.id) && $0.markupLayer == nil }
+    }
+
+    func toggleMarkupAssignment() {
+        let clear = selectionIsAssigned
+        updateSelected { $0.markupLayer = clear ? nil : ($0.markupLayer ?? .front) }
+    }
+
+    func setMarkupLayer(_ layer: MacPDFObject.MarkupLayer) {
+        guard !selectionUses(layer) else { return }
+        updateSelected { $0.markupLayer = layer }
     }
 
     func reorderSelected(front: Bool) {
@@ -473,7 +482,7 @@ final class MacPDFEditorState: ObservableObject {
         if let data = NSPasteboard.general.data(forType: .init("com.nf.pdf.objects")), var copies = try? JSONDecoder().decode([MacPDFObject].self, from: data) {
             let mapping = Dictionary(uniqueKeysWithValues: copies.map { ($0.id, UUID()) })
             for i in copies.indices {
-                copies[i].id = mapping[copies[i].id]!; copies[i].markupLayer = nil; copies[i].page = currentPage; copies[i].bounds = copies[i].bounds.offsetBy(dx: 18, dy: -18)
+                copies[i].id = mapping[copies[i].id]!; copies[i].markupLayer = .front; copies[i].page = currentPage; copies[i].bounds = copies[i].bounds.offsetBy(dx: 18, dy: -18)
                 copies[i].points = copies[i].points.map { MacPDFPoint(CGPoint(x: $0.x + 18, y: $0.y - 18), pressure: $0.pressure) }
                 func destination(_ id: UUID) -> UUID? { mapping[id] ?? (objects.contains { $0.id == id && $0.page == currentPage } ? id : nil) }
                 copies[i].sourceID = copies[i].sourceID.flatMap(destination); copies[i].targetID = copies[i].targetID.flatMap(destination)
