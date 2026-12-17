@@ -211,12 +211,8 @@ extension PortalPDFPreviewView {
     private var pdfConnectorPanel: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Label("연결선", systemImage: "point.topleft.down.to.point.bottomright.curvepath").font(.headline)
-                    Spacer()
-                    Button("닫기", systemImage: "xmark") { isConnectorPanelPresented = false }
-                        .labelStyle(.iconOnly)
-                }
+                optionHeader("연결선 설정", icon: "point.topleft.down.to.point.bottomright.curvepath") { isConnectorPanelPresented = false }
+                Divider()
                 Canvas { context, size in
                     let source = CGRect(x: 0, y: 3, width: 32, height: 18)
                     let destination = CGRect(x: size.width - 32, y: size.height - 21, width: 32, height: 18)
@@ -225,15 +221,12 @@ extension PortalPDFPreviewView {
                     let path = connectorStyle.path(from: source, to: destination)
                     context.stroke(Path(path.cgPath), with: .color(connectorColor.wrappedValue), lineWidth: connectorStyle.width)
                 }
-                .frame(height: 44)
-                HStack(spacing: 6) {
+                .frame(height: 52).padding(10).pdfPreviewSurface()
+                Picker("경로", selection: connectorSetting(\.route)) {
                     ForEach(PortalPDFConnectorStyle.Route.allCases) { route in
-                        Button(route.rawValue) { updateConnector { $0.route = route } }
-                            .buttonStyle(.bordered)
-                            .tint(connectorStyle.route == route ? portalTheme.accentColor : portalTheme.mutedColor)
-                            .accessibilityAddTraits(connectorStyle.route == route ? .isSelected : [])
+                        Text(route.rawValue).tag(route)
                     }
-                }
+                }.pickerStyle(.segmented)
                 Toggle("화살표", isOn: connectorSetting(\.arrow))
                 Toggle("점선", isOn: connectorSetting(\.dashed))
                 ColorPicker("색상", selection: connectorColor, supportsOpacity: true)
@@ -371,12 +364,7 @@ extension PortalPDFPreviewView {
 
     var pdfDocumentOptionsPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("문서 설정", systemImage: "doc.text").font(.headline)
-                Spacer()
-                Button("닫기", systemImage: "xmark") { freeNotes.showsDocumentOptions = false }
-                    .labelStyle(.iconOnly)
-            }
+            optionHeader("문서 설정", icon: "doc.text") { freeNotes.showsDocumentOptions = false }
             Divider()
             ScrollView {
                 PDFDocumentToolOptions(style: Binding(get: { freeNotes.configuredMarkerStyle }, set: { freeNotes.configuredMarkerStyle = $0 }),

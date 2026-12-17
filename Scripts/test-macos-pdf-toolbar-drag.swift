@@ -13,7 +13,7 @@ import SwiftUI
         page.setBounds(CGRect(x: 0, y: 0, width: 900, height: 1200), for: .mediaBox); pdf.insert(page, at: 0)
         let state = MacPDFEditorState(document: pdf, identifier: "toolbar", fileName: "fixture.pdf", sourceURL: URL(string: "https://unused.test/fixture.pdf"), directory: directory)
         state.paletteLocked = false; state.paletteDetached = false; state.alwaysShowPalette = false
-        state.optionsTool = nil; state.toolbarOffset = .zero; state.toolbarScale = 1; state.verticalToolbar = false
+        state.toolbarLengths = .zero; state.optionsTool = nil; state.toolbarOffset = .zero; state.toolbarScale = 1; state.verticalToolbar = false
         state.add(MacPDFObject(page: 0, kind: .shape, bounds: CGRect(x: 100, y: 200, width: 80, height: 60)))
         let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 1150, height: 850), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -36,7 +36,7 @@ import SwiftUI
             checks += 1; print("PASS \(checks): \(message)"); fflush(stdout)
         }
         func handle() -> MacPDFToolbarDragHandle.HandleView {
-            descendants(host).compactMap { $0 as? MacPDFToolbarDragHandle.HandleView }.first!
+            descendants(host).first { $0.identifier?.rawValue == "pdf.toolbar.move" } as! MacPDFToolbarDragHandle.HandleView
         }
         func center() -> CGPoint {
             let view = handle(); return view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
@@ -44,8 +44,8 @@ import SwiftUI
         func settle(_ seconds: TimeInterval = 0.035) {
             pump(seconds) { if recording { frames.append(center()) } }
         }
-        func mouse(_ type: NSEvent.EventType, at point: CGPoint) {
-            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: Date.timeIntervalSinceReferenceDate, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 0.6)!
+        func mouse(_ type: NSEvent.EventType, at point: CGPoint, clicks: Int = 1) {
+            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: Date.timeIntervalSinceReferenceDate, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: clicks, pressure: 0.6)!
             app.postEvent(event, atStart: false); settle()
         }
         func same(_ lhs: CGPoint, _ rhs: CGPoint) -> Bool { abs(lhs.x - rhs.x) < 1.1 && abs(lhs.y - rhs.y) < 1.1 }
@@ -56,9 +56,7 @@ import SwiftUI
             let center = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: canvas)
             let top = canvas.isFlipped ? center.y : canvas.bounds.height - center.y
             let fit = MacPDFToolbarLayout.availableSize(in: canvas.bounds.size, scale: scale)
-            let size = state.verticalToolbar
-                ? CGSize(width: 58, height: min(400, max(30, fit.height - 16)) + 16)
-                : CGSize(width: min(720, max(32, fit.width - 16)) + 16, height: 52)
+            let size = MacPDFToolbarLayout.size(vertical: state.verticalToolbar, lengths: state.toolbarLengths, available: fit)
             return CGRect(x: center.x - (state.verticalToolbar ? 29 : 24) * scale, y: top - (state.verticalToolbar ? 23 : 26) * scale,
                           width: size.width * scale, height: size.height * scale)
         }
@@ -105,6 +103,63 @@ import SwiftUI
                 try check(abs(UserDefaults.standard.double(forKey: "nf.mac.pdf.toolbarY") - state.toolbarOffset.height) < 0.1, "\(name): only final normalized position is persisted")
             }
         }
+        func control(_ id: String) -> NSView? { descendants(host).first { $0.identifier?.rawValue == id } }
+        func grip() throws -> CGPoint {
+            guard let view = control("pdf.toolbar.resize") else { throw CocoaError(.fileReadUnknown) }
+            return view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        }
+        for vertical in [false, true] {
+            state.verticalToolbar = vertical; state.toolbarScale = 1.25; state.toolbarOffset = .zero; settle(0.2)
+            let start = try grip(), fixed = center(), original = state.toolbarLengths
+            let end = CGPoint(x: start.x - (vertical ? 0 : 450), y: start.y + (vertical ? 150 : 0))
+            mouse(.leftMouseDown, at: start)
+            mouse(.leftMouseDragged, at: end)
+            let preview = try grip()
+            try check(same(preview, end) && same(center(), fixed), "resize tracks pointer at 1.25x with the opposite end fixed")
+            try check(state.toolbarLengths == original, "resize does not publish intermediate lengths")
+            mouse(.leftMouseUp, at: end)
+            let saved = vertical ? state.toolbarLengths.height : state.toolbarLengths.width
+            let key = vertical ? "nf.mac.pdf.toolbarHeight" : "nf.mac.pdf.toolbarWidth"
+            try check(abs(saved - (vertical ? 296 : 376)) < 1 && UserDefaults.standard.double(forKey: key) == saved,
+                      "resized length is persisted in unscaled units")
+            try check(same(center(), fixed) && state.canvas === canvas && state.undoCount == undoCount, "resize keeps position and document history")
+            func button(_ direction: String) -> NSButton? { control("pdf.toolbar." + direction) as? NSButton }
+            try check(button("next")?.isEnabled == true && button("previous")?.isEnabled == false, "overflow marks the available direction")
+            for _ in 0..<15 {
+                guard let next = button("next"), next.isEnabled else { break }
+                next.performClick(nil); settle(0.1)
+            }
+            try check(button("next")?.isEnabled == false && button("previous")?.isEnabled == true, "paging reaches the end of the tools")
+            guard let last = control("pdf.tool.shareScreen") else { throw CocoaError(.fileReadUnknown) }
+            try check(last.visibleRect.width > 20 && last.visibleRect.height > 20 && same(center(), fixed), "last tool is visible and move handle stays pinned")
+            for _ in 0..<15 {
+                guard let previous = button("previous"), previous.isEnabled else { break }
+                previous.performClick(nil); settle(0.1)
+            }
+            try check(button("previous")?.isEnabled == false, "paging returns to the first tool")
+        }
+        try check(abs(state.toolbarLengths.width - 376) < 1, "vertical resize preserves horizontal length")
+        for vertical in [true, false] {
+            state.verticalToolbar = vertical; settle(0.1)
+            let start = try grip()
+            mouse(.leftMouseDown, at: start, clicks: 2)
+            mouse(.leftMouseUp, at: start, clicks: 2)
+        }
+        try check(state.toolbarLengths == .zero, "double-click restores default lengths")
+        state.toolbarScale = 1; state.toolbarOffset = .zero; settle(0.15)
+        let right = try grip(), extended = CGPoint(x: right.x + 155, y: right.y)
+        mouse(.leftMouseDown, at: right)
+        mouse(.leftMouseDragged, at: extended)
+        mouse(.leftMouseUp, at: extended)
+        try check(abs(state.toolbarLengths.width - 891) < 1 && control("pdf.toolbar.next") == nil && control("pdf.toolbar.previous") == nil,
+                  "extending past the default hides both arrows when all tools fit")
+        window.setContentSize(CGSize(width: 550, height: 620)); settle(0.2)
+        try check(control("pdf.toolbar.next") != nil && abs(state.toolbarLengths.width - 891) < 1,
+                  "a narrower pane restores overflow controls without changing the preferred length")
+        window.setContentSize(CGSize(width: 1150, height: 850)); settle(0.2)
+        let restored = try grip()
+        try check(same(restored, extended) && control("pdf.toolbar.next") == nil, "the preferred length returns when the pane grows")
+        state.toolbarLengths = .zero
         state.verticalToolbar = false; state.toolbarScale = 1; state.toolbarOffset = CGSize(width: -50000, height: -50000); settle(0.15)
         let boundedStart = center()
         mouse(.leftMouseDown, at: boundedStart)

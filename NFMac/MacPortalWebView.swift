@@ -6,8 +6,6 @@ import WebKit
 private final class MacPortalCommandWebView: WKWebView {
     var isActivePane = false
     var onPaneFocus: (() -> Void)?
-    var onFindCommand: (() -> Void)?
-    var onFindNextCommand: ((Bool) -> Void)?
 
     override func becomeFirstResponder() -> Bool {
         guard super.becomeFirstResponder() else { return false }
@@ -63,32 +61,32 @@ private final class MacPortalCommandWebView: WKWebView {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if forwardChartShortcut(event, modifiers: modifiers) { return true }
         let key = event.charactersIgnoringModifiers?.lowercased()
-        let command = modifiers.contains(.command) && !modifiers.contains(.control) && !modifiers.contains(.option)
-        let control = modifiers.contains(.control) && !modifiers.contains(.command) && !modifiers.contains(.option) && !modifiers.contains(.shift)
-
-        let findKey = key == "f" || (key?.unicodeScalars.contains { !$0.isASCII } == true && event.keyCode == 3)
-        if findKey, command || control {
+        let command = modifiers.contains(.command)
+        let control = modifiers.contains(.control)
+        let shift = modifiers.contains(.shift)
+        let nonLatin = key?.unicodeScalars.contains { !$0.isASCII } == true
+        let find = key == "f" || (nonLatin && event.keyCode == 3)
+        let next = key == "g" || (nonLatin && event.keyCode == 5)
+        if command != control, !modifiers.contains(.option), (find && !shift) || next {
             guard ownsWebShortcut else { return false }
-            guard !event.isARepeat else { return true }
-            if modifiers.contains(.shift) {
-                onFindCommand?()
-            } else {
-                // The web editor can handle Find in a chart or detail panel.
-                // Pages without a local Find action still use the native bar.
-                evaluateJavaScript("""
-                !(document.activeElement ?? document.body ?? window).dispatchEvent(new KeyboardEvent('keydown', {
-                    key: 'f', code: 'KeyF', metaKey: \(command), ctrlKey: \(control), bubbles: true, cancelable: true
-                }))
-                """) { [weak self] result, _ in
-                    guard let self, result as? Bool != true, self.ownsWebShortcut else { return }
-                    self.onFindCommand?()
+            if find && event.isARepeat { return true }
+            // The active document owns both the query and the match index.
+            evaluateJavaScript("""
+            (() => {
+                const target = document.activeElement ?? document.body ?? window;
+                const unhandled = target.dispatchEvent(new KeyboardEvent('keydown', {
+                    key: '\(next ? "g" : "f")', code: '\(next ? "KeyG" : "KeyF")',
+                    metaKey: \(command), ctrlKey: \(control), shiftKey: \(shift), repeat: \(event.isARepeat),
+                    bubbles: true, cancelable: true
+                }));
+                // Older portal pages already support Enter in the document find field.
+                if (\(next) && unhandled && target.matches?.('[data-project-search-find-bar] input')) {
+                    target.dispatchEvent(new KeyboardEvent('keydown', {
+                        key: 'Enter', code: 'Enter', shiftKey: \(shift), bubbles: true, cancelable: true
+                    }));
                 }
-            }
-            return true
-        }
-        if command, key == "g" {
-            guard ownsWebShortcut else { return false }
-            onFindNextCommand?(modifiers.contains(.shift))
+            })()
+            """, completionHandler: nil)
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -114,17 +112,13 @@ struct MacPortalWebView: NSViewRepresentable {
     let isActivePane: Bool
     let onFocus: () -> Void
     let onSidebarNavigate: (URL) -> Void
-    let onFindCommand: () -> Void
-    let onFindNextCommand: (Bool) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
             model: model,
             preferences: preferences,
             onFocus: onFocus,
-            onSidebarNavigate: onSidebarNavigate,
-            onFindCommand: onFindCommand,
-            onFindNextCommand: onFindNextCommand
+            onSidebarNavigate: onSidebarNavigate
         )
     }
 
@@ -177,12 +171,6 @@ struct MacPortalWebView: NSViewRepresentable {
         webView.onPaneFocus = { [weak coordinator = context.coordinator] in
             coordinator?.onFocus()
         }
-        webView.onFindCommand = { [weak coordinator = context.coordinator] in
-            coordinator?.onFindCommand()
-        }
-        webView.onFindNextCommand = { [weak coordinator = context.coordinator] backwards in
-            coordinator?.onFindNextCommand(backwards)
-        }
         webView.allowsMagnification = false
         webView.setValue(false, forKey: "drawsBackground")
         webView.pageZoom = CGFloat(preferences.zoomPercent) / 100
@@ -209,8 +197,6 @@ struct MacPortalWebView: NSViewRepresentable {
         context.coordinator.preferences = preferences
         context.coordinator.onFocus = onFocus
         context.coordinator.onSidebarNavigate = onSidebarNavigate
-        context.coordinator.onFindCommand = onFindCommand
-        context.coordinator.onFindNextCommand = onFindNextCommand
         (webView as? MacPortalCommandWebView)?.isActivePane = isActivePane
         let slideScript = Self.slideConfigurationScript(model.slideRoutingConfiguration)
         if context.coordinator.lastSlideConfiguration != slideScript {
@@ -272,8 +258,6 @@ struct MacPortalWebView: NSViewRepresentable {
         webView.uiDelegate = nil
         if let commandWebView = webView as? MacPortalCommandWebView {
             commandWebView.onPaneFocus = nil
-            commandWebView.onFindCommand = nil
-            commandWebView.onFindNextCommand = nil
         }
     }
 
@@ -282,8 +266,6 @@ struct MacPortalWebView: NSViewRepresentable {
         var preferences: MacPortalPreferences
         var onFocus: () -> Void
         var onSidebarNavigate: (URL) -> Void
-        var onFindCommand: () -> Void
-        var onFindNextCommand: (Bool) -> Void
         var lastAppliedZoomPercent: Int?
         var lastAppliedAppearance: MacPortalAppearance?
         var lastAppliedPDFLocalStorageEnabled: Bool?
@@ -304,16 +286,12 @@ struct MacPortalWebView: NSViewRepresentable {
             model: MacPortalBrowserModel,
             preferences: MacPortalPreferences,
             onFocus: @escaping () -> Void,
-            onSidebarNavigate: @escaping (URL) -> Void,
-            onFindCommand: @escaping () -> Void,
-            onFindNextCommand: @escaping (Bool) -> Void
+            onSidebarNavigate: @escaping (URL) -> Void
         ) {
             self.model = model
             self.preferences = preferences
             self.onFocus = onFocus
             self.onSidebarNavigate = onSidebarNavigate
-            self.onFindCommand = onFindCommand
-            self.onFindNextCommand = onFindNextCommand
             super.init()
             liveDetailPDF.backgroundTiles = MacPDFLiveSurface.backgroundTiles
             liveDetailPDF.openNativeEditor = { [weak self] directory, legacy in

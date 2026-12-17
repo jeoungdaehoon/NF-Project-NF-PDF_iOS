@@ -78,13 +78,16 @@
     trash: 'M3 6h18M8 6V3h8v3M5 6l1 15h12l1-15m-9 4v7m4-7v7',
   };
   if (backgroundTiles) {
-    if (objects.length) {
+    for (const layer of ['back', 'front']) {
+      const visible = objects.filter(item => item.markupLayer === layer);
+      if (!visible.length) continue;
       let width = 1, height = 1;
       const root = svg('svg');
-      for (const object of objects) {
-        // Connectors derive their endpoints from the two shapes and have no bounds.
-        if (!object.source || !object.target) {
-          const r = box(object);
+      for (const object of visible) {
+        const anchors = object.source && object.target
+          ? objects.filter(item => item.id === object.source || item.id === object.target) : [object];
+        for (const anchor of anchors) {
+          const r = box(anchor);
           width = Math.max(width, Math.ceil(r.x + r.w + 18));
           height = Math.max(height, Math.ceil(r.y + r.h + 18));
         }
@@ -96,7 +99,7 @@
       const bytes = new TextEncoder().encode(xml);
       let raw = '';
       for (let i = 0; i < bytes.length; i += 8192) raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
-      backgroundTiles.push({ x: 0, y: 0, width, height, src: 'data:image/svg+xml;base64,' + btoa(raw) });
+      backgroundTiles.push({ layer, x: 0, y: 0, width, height, src: 'data:image/svg+xml;base64,' + btoa(raw) });
     }
     window.dispatchEvent(new CustomEvent('nf-markup-background', {
       detail: { request: token, tiles: backgroundTiles, width: savedLayout?.width },
@@ -170,7 +173,12 @@
       width: min(320px, calc(100% - 16px)); max-height: calc(100% - var(--nf-apple-pdf-popover-top, 49px) - 8px);
       overflow: auto; overscroll-behavior: contain; box-sizing: border-box; font-size: 13px; box-shadow: 0 8px 28px #0004;
     }
-    [data-apple-pdf-layers] { width: min(186px, calc(100% - 16px)); }
+    [data-apple-pdf-layers] { width: min(224px, calc(100% - 16px)); gap: 2px; }
+    [data-apple-pdf-layers] [data-placement-heading] {
+      margin-top: 6px; border-top: 1px solid var(--card-border, #8886); padding: 12px 8px 6px;
+      color: var(--theme-muted, GrayText); font-size: 12px; font-weight: 500;
+    }
+    [data-apple-pdf-layers] [aria-pressed="true"]::after { content: '✓'; margin-left: auto; color: var(--portal-accent, currentColor); }
     [data-apple-pdf-popover] header, [data-apple-pdf-options] label {
       display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px;
     }
@@ -180,9 +188,29 @@
       display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 5px 8px; text-align: left;
     }
     [data-apple-pdf-tool-menu] [data-tool-check] { margin-inline-start: auto; }
-    [data-apple-pdf-options] [role="group"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
-    [data-apple-pdf-options] input[type="range"] { width: min(50%, 130px); }
-    [data-apple-pdf-options] input[type="color"] { width: 36px; height: 28px; }
+    [data-apple-pdf-options] {
+      width: min(382px, calc(100% - 16px)); gap: 10px; padding: 0 14px 14px; border-radius: 16px;
+      font-variant-numeric: tabular-nums; accent-color: var(--portal-accent, #438af4);
+    }
+    [data-apple-pdf-options] header {
+      position: sticky; top: 0; z-index: 1; padding: 10px 0; font-size: 16px; background: inherit;
+    }
+    [data-apple-pdf-options] header strong { margin-right: auto; }
+    [data-apple-pdf-options] header > svg { color: var(--portal-accent, #438af4); }
+    [data-apple-pdf-options] label { padding: 0; min-height: 34px; }
+    [data-apple-pdf-options] [role="group"] { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+    [data-apple-pdf-options] [data-pdf-shape] {
+      display: grid; place-items: center; border-radius: 8px; height: 40px; background: #8882;
+    }
+    [data-apple-pdf-options] [data-pdf-shape] svg { width: 23px; height: 23px; }
+    [data-apple-pdf-options] [data-pdf-preview] {
+      width: 100%; height: 74px; border-radius: 9px;
+      background: radial-gradient(circle, #8884 1px, transparent 1px) 0 0 / 13px 13px, #8881;
+    }
+    [data-apple-pdf-options] input[type="range"] { flex: 1; min-width: 0; }
+    [data-apple-pdf-options] input[type="color"] { width: 42px; height: 30px; padding: 0; border: 0; }
+    [data-apple-pdf-options] output { text-align: right; min-width: 42px; color: var(--theme-muted, GrayText); }
+    [data-apple-pdf-options] label:last-child { border-top: 1px solid var(--card-border, #8886); padding-top: 10px; }
     [data-apple-pdf-dialog] {
       border: 1px solid var(--card-border, #8886); border-radius: 12px; width: min(420px, calc(100% - 24px));
       color: var(--foreground, CanvasText); background: var(--theme-surface-raised, Canvas); padding: 14px;
@@ -190,7 +218,7 @@
     [data-apple-pdf-dialog]::backdrop { background: #0004; }
     [data-apple-pdf-dialog] form { display: grid; gap: 10px; }
     [data-apple-pdf-dialog] :is(input:not([type="hidden"]), textarea) {
-      width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid var(--card-border, #8886);
+      width: 100%; box-sizing: border-box; padding: 10px; border: none; outline: none; box-shadow: none;
       border-radius: 6px; color: inherit; background: var(--background, Canvas);
     }
     [data-apple-pdf-dialog] footer { display: flex; justify-content: flex-end; gap: 8px; }
@@ -347,6 +375,23 @@
     row.setAttribute('data-popup-menu-row', '');
     row.append(document.createTextNode(label));
   }
+  const placementHeading = element('div', { 'data-placement-heading': '' });
+  placementHeading.textContent = '마크업 활성화';
+  layerMenu.append(placementHeading);
+  const placements = new Map();
+  for (const [side, title] of [['front', '최상단'], ['back', '최하단']]) {
+    const row = button(side, '마크업 활성화 ' + title, () => {
+      showPopover();
+      more.focus({ preventScroll: true });
+      if (gesture || !selected) return;
+      change(objects.map(item => item.id !== selected ? item :
+        { ...item, markupLayer: item.markupLayer === side ? undefined : side }));
+    }, layerMenu);
+    row.setAttribute('data-popup-menu-row', '');
+    row.append(document.createTextNode(title));
+    placements.set(side, row);
+  }
+
   popoverHeader(toolMenu, '도구 지원', menuToggle);
   for (const [key, label] of supportedTools) {
     const node = button(key, label, () => {
@@ -366,9 +411,24 @@
   }
   const optionTitle = popoverHeader(options, '도구 설정', settings);
 
+  const optionIcon = svg('svg', { viewBox: '0 0 24 24', stroke: 'currentColor', 'stroke-width': 1.7, fill: 'none', 'aria-hidden': true });
+  const optionPath = svg('path');
+  optionIcon.append(optionPath);
+  optionTitle.before(optionIcon);
+  const toolPreview = svg('svg', { viewBox: '0 0 320 74', 'data-pdf-preview': '', 'aria-hidden': true });
+  options.append(toolPreview);
+
   function field(label, input) {
     const node = element('label');
     node.append(document.createTextNode(label), input);
+    if (input.type === 'range') {
+      const value = element('output');
+      const sync = () => { value.textContent = input.value + ' px'; };
+      input.setAttribute('aria-label', label);
+      sync();
+      listen(input, 'input', sync);
+      node.append(value);
+    }
     options.append(node);
     return input;
   }
@@ -377,12 +437,11 @@
     const savedStep = Number(localStorage.getItem('nf.markup.moveStep'));
     if (Number.isInteger(savedStep) && savedStep >= 1 && savedStep <= 20) moveStep = savedStep;
   } catch {}
-  const stepInput = field('이동 간격 ' + moveStep + ' px', element('input', {
+  const stepInput = field('이동 간격', element('input', {
     type: 'range', min: '1', max: '20', step: '1', value: moveStep, 'aria-label': '이동 간격',
   }));
   listen(stepInput, 'input', () => {
     moveStep = Number(stepInput.value);
-    stepInput.parentNode.firstChild.textContent = '이동 간격 ' + moveStep + ' px';
     try { localStorage.setItem('nf.markup.moveStep', String(moveStep)); } catch {}
   });
   const colorInput = field('색상', element('input', { type: 'color', value: color }));
@@ -392,24 +451,61 @@
   const eraserSizeInput = field('지우개 크기', element('input', { type: 'range', min: '6', max: '100', value: eraserSize }));
   const imageButton = button('image', '이미지 파일 가져오기', () => fileInput.click(), options);
   imageButton.setAttribute('data-popup-menu-row', '');
+  const imageActions = element('div', { 'data-popup-menu-list': '' });
+  options.append(imageActions);
+  imageActions.append(imageButton);
   imageButton.append(document.createTextNode('이미지 파일 가져오기'));
+  const shapeName = element('span');
   const shapes = element('div', { role: 'group', 'aria-label': '도형 종류' });
   for (const [value, label] of [['rectangle', '사각형'], ['rounded', '둥근 사각형'], ['ellipse', '원'], ['triangle', '삼각형'], ['arrow', '화살표']]) {
     const node = element('button', { type: 'button', 'data-pdf-shape': value, 'aria-pressed': String(value === shape) });
-    node.setAttribute('data-popup-menu-row', '');
-    node.textContent = label;
+    node.setAttribute('aria-label', label);
+    node.title = label;
+    const icon = svg('svg', { viewBox: '0 0 36 36', 'aria-hidden': true });
+    icon.append(renderObject({ kind: 'shape', shape: value, x: 3, y: 6, w: 30, h: 24, color: 'currentColor', width: 2 }));
+    node.append(icon);
+    if (value === shape) shapeName.textContent = label;
     listen(node, 'click', () => {
       shape = value;
+      shapeName.textContent = label;
+      updatePreview();
       for (const sibling of shapes.children) sibling.setAttribute('aria-pressed', String(sibling === node));
     });
     shapes.append(node);
   }
-  options.append(shapes);
+  options.append(shapeName, shapes, stepInput.parentElement);
   listen(colorInput, 'input', () => { color = colorInput.value; });
   listen(widthInput, 'input', () => { lineWidth = Number(widthInput.value); });
   listen(fillInput, 'change', () => { fill = fillInput.checked; });
   listen(textSizeInput, 'input', () => { textSize = Number(textSizeInput.value); });
   listen(eraserSizeInput, 'input', () => { eraserSize = Number(eraserSizeInput.value); });
+  function updatePreview() {
+    const visible = inkTools.has(active) || active === 'eraser';
+    toolPreview.toggleAttribute('hidden', !visible);
+    if (!visible) return;
+    const base = { kind: active, color, width: lineWidth };
+    if (active === 'shape') {
+      toolPreview.replaceChildren(renderObject({ ...base, shape, fill, x: 116, y: 19, w: 88, h: 36 }));
+    } else if (active === 'text') {
+      const sample = svg('text', { x: 160, y: 37, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': textSize, fill: color });
+      sample.textContent = '텍스트 박스';
+      toolPreview.replaceChildren(sample);
+    } else if (active === 'document' || active === 'link') {
+      const marker = renderObject({ ...base, x: 0, y: 0, w: 26, h: 26 });
+      marker.removeAttribute('tabindex');
+      marker.setAttribute('transform', 'translate(140.5 17.5) scale(1.5)');
+      toolPreview.replaceChildren(marker);
+    } else if (active === 'eraser') {
+      const r = Math.min(34, eraserSize);
+      toolPreview.replaceChildren(svg('path', { d: 'M30 37H' + (160-r) + 'M' + (160+r) + ' 37H290', stroke: '#438af4', 'stroke-width': 6 }),
+        svg('circle', { cx: 160, cy: 37, r, fill: 'none', stroke: '#438af4', 'stroke-dasharray': '4 3' }));
+    } else {
+      const points = active === 'connector' ? [[40, 21], [160, 21], [160, 53], [280, 53]] : [[40, 37], [280, 37]];
+      toolPreview.replaceChildren(renderObject({ ...base, points, width: active === 'highlighter' ? Math.max(14, lineWidth) : lineWidth }));
+    }
+  }
+  listen(options, 'input', updatePreview);
+  listen(options, 'change', updatePreview);
   showPopover();
 
   function setStatus(message) {
@@ -428,19 +524,26 @@
     }
     const title = supportedTools.get(active) + ' 설정';
     if (optionTitle.textContent !== title) optionTitle.textContent = title;
-    options.setAttribute('aria-label', title);
+    if (options.getAttribute('aria-label') !== title) {
+      options.setAttribute('aria-label', title);
+      optionPath.setAttribute('d', icons[active]);
+      options.scrollTop = 0;
+      updatePreview();
+    }
     settings.disabled = !toolsWithOptions.has(active);
     colorInput.parentElement.hidden = !inkTools.has(active);
     widthInput.parentElement.hidden = !inkTools.has(active) || ['text', 'document', 'link'].includes(active);
-    fillInput.parentElement.hidden = shapes.hidden = active !== 'shape';
+    fillInput.parentElement.hidden = shapeName.hidden = shapes.hidden = active !== 'shape';
     textSizeInput.parentElement.hidden = active !== 'text';
     eraserSizeInput.parentElement.hidden = active !== 'eraser';
-    imageButton.hidden = active !== 'image';
+    imageActions.hidden = active !== 'image';
     layer.toggleAttribute('data-drawing', !passiveTools.has(active));
     layer.toggleAttribute('data-hand', active === 'hand');
     undoButton.disabled = !previous.length;
     redoButton.disabled = !next.length;
     remove.hidden = more.hidden = !selected;
+    const placement = selected && objects.find(item => item.id === selected)?.markupLayer;
+    for (const [side, row] of placements) row.setAttribute('aria-pressed', String(side === placement));
     if (!selected && !layerMenu.hidden) showPopover();
     minus.disabled = zoom <= 1;
     plus.disabled = zoom >= 4;

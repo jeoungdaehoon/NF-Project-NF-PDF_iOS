@@ -21,7 +21,7 @@ for source in "$project_dir"/NFMac/*.swift; do
         sources+=("$NF_TEST_EDITOR_SOURCE")
     else sources+=("$source"); fi
 done
-for source in PortalMeeting PortalMeetingLiveCapture PortalMeetingRecordingSettings PortalMeetingAudioQuality; do
+for source in LocalChecks PortalAttachmentVolumeSlide PortalMeeting PortalMeetingLiveCapture PortalMeetingRecordingSettings PortalMeetingAudioQuality; do
     sources+=("$project_dir/NF/Web/$source.swift")
 done
 sources+=("$project_dir/NF/Web/PortalChartWebSession.swift")

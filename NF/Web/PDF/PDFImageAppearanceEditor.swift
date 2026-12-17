@@ -4,7 +4,7 @@ import SwiftUI
 struct PDFImageAppearanceEditor: View {
     private let bounds: CGRect
     private let flipped: Bool
-    private let startsAtBackground: Bool
+    @State private var section: Int
     let onBack: () -> Void
     let onApply: (PDFImageAppearance) -> Void
     @State private var draft: PDFImageAppearance
@@ -14,7 +14,7 @@ struct PDFImageAppearanceEditor: View {
          onBack: @escaping () -> Void, onApply: @escaping (PDFImageAppearance) -> Void) {
         self.bounds = bounds
         self.flipped = flipped
-        self.startsAtBackground = startsAtBackground
+        _section = State(initialValue: startsAtBackground ? 2 : 0)
         self.onBack = onBack
         self.onApply = onApply
         var appearance = appearance ?? PDFImageAppearance()
@@ -49,26 +49,26 @@ struct PDFImageAppearanceEditor: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     preview
-                    if startsAtBackground {
-                        backgroundControls
-                        Divider()
+                    Picker("이미지 스타일", selection: $section) {
+                        Text("테두리").tag(0)
+                        Text("효과").tag(1)
+                        Text("배경").tag(2)
+                        Text("제목").tag(3)
+                    }.pickerStyle(.segmented).labelsHidden()
+                    switch section {
+                    case 0: borderControls
+                    case 1:
+                        Picker("그림자", selection: $draft.shadow) {
+                            ForEach(PDFImageAppearance.Shadow.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        .accessibilityIdentifier("pdf.image.appearance.shadow")
+                        Toggle("반사", isOn: $draft.reflection)
+                            .accessibilityIdentifier("pdf.image.appearance.reflection")
+                        percentSlider("불투명도", value: $draft.opacity)
+                            .accessibilityIdentifier("pdf.image.appearance.opacity")
+                    case 2: backgroundControls
+                    default: titleControls
                     }
-                    borderControls
-                    Divider()
-                    Picker("그림자", selection: $draft.shadow) {
-                        ForEach(PDFImageAppearance.Shadow.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                    .accessibilityIdentifier("pdf.image.appearance.shadow")
-                    Toggle("반사", isOn: $draft.reflection)
-                        .accessibilityIdentifier("pdf.image.appearance.reflection")
-                    percentSlider("불투명도", value: $draft.opacity)
-                        .accessibilityIdentifier("pdf.image.appearance.opacity")
-                    if !startsAtBackground {
-                        Divider()
-                        backgroundControls
-                    }
-                    Divider()
-                    titleControls
                 }
                 .padding(12)
             }
@@ -153,7 +153,7 @@ struct PDFImageAppearanceEditor: View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle("제목", isOn: $draft.showsTitle)
             if draft.showsTitle {
-                TextField("이미지 제목", text: $draft.title).textFieldStyle(.roundedBorder)
+                TextField("이미지 제목", text: $draft.title).textFieldStyle(.plain)
                 Picker("제목 위치", selection: $draft.titlePosition) {
                     ForEach(PDFImageAppearance.TitlePosition.allCases, id: \.self) { Text($0.title).tag($0) }
                 }

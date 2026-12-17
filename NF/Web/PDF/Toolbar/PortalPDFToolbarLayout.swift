@@ -420,26 +420,23 @@ extension PortalPDFPreviewView {
 
     /// 가로 알약의 위쪽에 상세 패널을 배치할 공간이 부족한지 계산합니다.
     func shouldPlaceMarkupPanelBelow(in containerSize: CGSize) -> Bool {
-        // 현재 사용자가 조절한 알약 높이와 상세 패널의 최대 높이를 기준으로 계산합니다.
-        let toolbarHeight = currentMarkupToolbarSize.height + 12
-        let panelHeight = markupOptionPanelHeight
-        let toolbarTop = containerSize.height - toolbarHeight - 12 + currentMarkupToolbarOffset.height
-        return toolbarTop - panelHeight - 8 < 0
+        let frame = currentMarkupToolbarFrame
+        let above = frame.minY - 12
+        let below = containerSize.height - frame.maxY - 12
+        let required = markupOptionPanelHeight + (isPenEditingPanelPresented ? penEditingPanelHeight + 5 : 0)
+        return above < required && below > above
     }
 
-    /// 상세 편집 패널이 차지하는 실제 높이입니다.
+    /// 편집창의 실제 콘텐츠 높이와 도구창 양쪽 여백 중 작은 값을 사용합니다.
     var markupOptionPanelHeight: CGFloat {
         guard isMarkupOptionPanelPresented else { return 0 }
         switch selectedTool {
-        case .box, .text:
-            // 선·배경 컬러를 각각 한 개의 ColorPicker로 줄인 현재 패널 높이입니다.
-            // 이 값에 기본 편집창과의 5pt 배치 간격을 더해 실제 창 바로 위에 표시합니다.
-            return 105
-        case .image:
-            // 사진 Grid는 두 줄의 썸네일을 표시할 수 있도록 기존 사진 편집창보다 높게 사용합니다.
-            return isImageGalleryPresented ? 105 : 62
-        case .eraser:
-            return 50
+        case .box, .text, .eraser, .image:
+            let desired: CGFloat = selectedTool == .box ? 320 : selectedTool == .eraser ? 222 : 246
+            let frame = currentMarkupToolbarFrame
+            let space = isMarkupToolbarVertical ? markupToolbarContainerSize.height :
+                max(frame.minY, markupToolbarContainerSize.height - frame.maxY)
+            return min(desired, max(100, space - 12))
         case .pen, .handwriting, .highlighter, .neon:
             return currentPenOptionPanelSize.height
         case .view, .lasso:
@@ -775,7 +772,17 @@ extension PortalPDFPreviewView {
     }
 
     var penOptionPanelOverlayOffset: CGSize {
-        guard selectedTool.isInkTool, isPenOptionPresented else { return .zero }
+        guard selectedTool.isInkTool, isPenOptionPresented else {
+            let frame = currentMarkupToolbarFrame
+            if isMarkupToolbarVertical {
+                let margin = markupOptionPanelHeight / 2 + 6
+                let y = max(margin, min(markupToolbarContainerSize.height - margin, frame.midY))
+                return CGSize(width: 0, height: y - frame.midY)
+            }
+            let margin = markupOptionPanelOuterWidth / 2 + 6
+            let x = max(margin, min(markupToolbarContainerSize.width - margin, frame.midX))
+            return CGSize(width: x - frame.midX, height: 0)
+        }
         return clampedPenOptionPanelOffset(
             CGSize(
                 width: penOptionPanelStoredOffset.width + penOptionPanelMoveTranslation.width + penOptionPanelDetachedCompensation.width,
@@ -832,15 +839,15 @@ extension PortalPDFPreviewView {
         if selectedTool.isInkTool && isPenOptionPresented {
             return currentPenOptionPanelSize.width
         }
-        if selectedTool == .text || selectedTool == .box || selectedTool == .eraser {
+        if selectedTool == .text || selectedTool == .box || selectedTool == .eraser || selectedTool == .image {
             if isMarkupToolbarVertical {
                 let left = shouldPlaceMarkupPanelOnLeft(in: markupToolbarContainerSize)
-                return max(1, min(270, markupPanelAvailableContentWidth(onLeft: left, in: markupToolbarContainerSize)))
+                return min(340, max(140, markupPanelAvailableContentWidth(onLeft: left, in: markupToolbarContainerSize)))
             }
-            return max(140, min(280, markupOptionPanelContentWidth))
+            return max(140, min(340, markupOptionPanelContentWidth))
         }
         if !isMarkupToolbarVertical && selectedTool.isInkTool {
-            return max(180, min(280, markupOptionPanelContentWidth))
+            return max(180, min(340, markupOptionPanelContentWidth))
         }
         if isMarkupToolbarVertical {
             if selectedTool.isInkTool { return 50 }
@@ -855,9 +862,9 @@ extension PortalPDFPreviewView {
 
     var penEditingPanelHeight: CGFloat {
         if selectedTool == .pen {
-            return selectedPenType == .pressure ? 236 : 184
+            return min(selectedPenType == .pressure ? 342 : 272, max(142, markupToolbarContainerSize.height * 0.53))
         }
-        return 164
+        return min(250, max(142, markupToolbarContainerSize.height * 0.53))
     }
 
     var penEditingPanelWidth: CGFloat {
@@ -916,10 +923,7 @@ extension PortalPDFPreviewView {
         if selectedTool.isInkTool && isPenOptionPresented {
             return currentPenOptionPanelSize.height
         }
-        if selectedTool == .text || selectedTool == .eraser {
-            return min(174, max(114, markupToolbarContainerSize.height * 0.42))
-        }
-        if selectedTool == .box { return min(232, max(120, markupToolbarContainerSize.height * 0.44)) }
+        if !selectedTool.isInkTool { return markupOptionPanelHeight }
         return isMarkupToolbarVertical
             ? verticalMarkupToolbarHeight
             : markupOptionPanelHeight

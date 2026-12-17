@@ -49,7 +49,9 @@ struct MacPDFObjectMenu: View {
 
     @ObservedObject var state: MacPDFEditorState
     let canvasSize: CGSize
+    var documentMarkup = false
     let onImageAction: (MacPDFImageAction) -> Void
+    @State private var hover: String?
     @State private var showsMore = false
     @State private var appearancePage: AppearancePage?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -57,7 +59,9 @@ struct MacPDFObjectMenu: View {
     var body: some View {
         let image = state.selection.count == 1 && state.selected?.kind == .image
         let anchor = state.selectionViewRect
-        let rect = MacPDFMenuLayout.frame(object: anchor, viewport: canvasSize, preferredWidth: 240,
+        let count: CGFloat = state.selection.count == 1 ? 5 : 4
+        let width = count * (compact ? 40 : 76) + 8
+        let rect = MacPDFMenuLayout.frame(object: anchor, viewport: canvasSize, preferredWidth: width, height: 42,
                                           connectorHandles: state.connectorEnabled && state.selection.count == 1)
         let below = rect.minY >= anchor.maxY
         let above = rect.maxY <= anchor.minY
@@ -113,7 +117,7 @@ struct MacPDFObjectMenu: View {
                             .allowsHitTesting(false)
                     }
                 }
-                .shadow(radius: 5)
+                .shadow(color: .black.opacity(0.18), radius: 7, y: 3)
                 .position(x: rect.midX, y: rect.midY)
                 .transition(reduceMotion ? .opacity : .scale(scale: 0.94).combined(with: .opacity))
             }
@@ -123,8 +127,22 @@ struct MacPDFObjectMenu: View {
         .onChange(of: state.selection) { _, _ in showsMore = false }
     }
 
+    private var compact: Bool {
+        canvasSize.width < (state.selection.count == 1 ? 404 : 328)
+    }
+
     private func moreActions(image: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        ViewThatFits(in: .vertical) {
+            actionList(image: image).fixedSize(horizontal: false, vertical: true)
+            ScrollView { actionList(image: image) }
+        }
+        .frame(width: 226)
+        .frame(maxHeight: max(144, canvasSize.height - 36))
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func actionList(image: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
             if image {
                 item("이미지 스타일", "slider.horizontal.3", id: "image-appearance", closesMenu: false) { appearancePage = .style }
                 item("배경 투명화", "checkerboard.rectangle", id: "remove-background", closesMenu: false) { appearancePage = .background }
@@ -132,41 +150,50 @@ struct MacPDFObjectMenu: View {
                 imageActions("편집", [.edit, .systemEdit])
                 item("복제", "plus.square.on.square", id: "duplicate") { state.duplicateSelected() }
             }
-            section("쌓는 순서")
+            section("쌓는 순서", divider: image)
             item("최상단", "square.3.layers.3d.top.filled", id: "front") { state.reorderSelected(front: true) }
             item("최하단", "square.3.layers.3d.bottom.filled", id: "back") { state.reorderSelected(front: false) }
-            Divider()
+            if documentMarkup {
+                section("마크업 활성화")
+                placement("최상단", "square.on.square", .front)
+                placement("최하단", "square.on.square.dashed", .back)
+            }
+            Divider().padding(.vertical, 6)
             item("닫기", "xmark", id: "close") { state.menuVisible = false }
         }
         .padding(8)
-        .frame(width: 186)
-        .background(MacPDFPanelSurface(radius: 9))
+    }
+
+    private func placement(_ title: String, _ symbol: String, _ layer: MacPDFObject.MarkupLayer) -> some View {
+        item(title, symbol, id: "markup.\(layer.rawValue)", checked: state.selectionUses(layer)) {
+            state.toggleMarkupLayer(layer)
+        }
     }
 
     private func bubble(_ title: String, _ symbol: String, id: String, action: @escaping () -> Void) -> some View {
-        MacPDFActionButton(title: "", identifier: "pdf.object.\(id)", accessibilityTitle: title, action: action)
-            .frame(width: 44, height: 30)
+        let active = id == "more" && showsMore
+        return MacPDFActionButton(title: "", identifier: "pdf.object.\(id)", accessibilityTitle: title, action: action)
+            .frame(width: compact ? 38 : 74, height: 32)
             .overlay {
-                VStack(spacing: 2) {
-                    Image(systemName: symbol)
-                        .font(.system(size: 11))
-                        .frame(width: 13, height: 13)
-                    Text(title)
-                        .font(.system(size: 10))
-                        .lineLimit(1)
+                HStack(spacing: 6) {
+                    Image(systemName: symbol).frame(width: 15)
+                    if !compact { Text(title).lineLimit(1) }
                 }
-                .foregroundStyle(Color(nsColor: .labelColor))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(id == "delete" ? Color.red : active ? Color.accentColor : Color.primary)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
+            .background(active || hover == id ? Color.primary.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .onHover { hover = $0 ? id : nil }
     }
 
-    private func section(_ title: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Divider()
-            Text(title).font(.caption).foregroundStyle(.secondary)
+    private func section(_ title: String, divider: Bool = true) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if divider { Divider().padding(.vertical, 6) }
+            Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                .padding(.horizontal, 10).frame(height: 24)
         }
-        .padding(.top, 4)
     }
 
     private func imageActions(_ title: String, _ actions: [MacPDFImageAction]) -> some View {
@@ -178,13 +205,29 @@ struct MacPDFObjectMenu: View {
         }
     }
 
-    private func item(_ title: String, _ symbol: String, id: String, closesMenu: Bool = true, action: @escaping () -> Void) -> some View {
-        MacPDFActionButton(title: title, symbol: symbol, identifier: "pdf.object.\(id)", inline: true) {
+    private func item(_ title: String, _ symbol: String, id: String, closesMenu: Bool = true,
+                      checked: Bool? = nil, action: @escaping () -> Void) -> some View {
+        let label = checked == nil ? title : "마크업 활성화 \(title)"
+        return MacPDFActionButton(title: "", identifier: "pdf.object.\(id)", accessibilityTitle: label) {
             if closesMenu { showsMore = false }
             action()
         }
-            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-            .padding(.horizontal, 6)
+        .frame(maxWidth: .infinity, minHeight: 36, maxHeight: 36)
+        .overlay {
+            HStack(spacing: 10) {
+                Image(systemName: symbol).frame(width: 16)
+                Text(title)
+                Spacer()
+                if checked == true { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+            }
+            .font(.system(size: 13))
+            .padding(.horizontal, 10)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+        .background(hover == id ? Color.primary.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .onHover { hover = $0 ? id : nil }
+        .accessibilityAddTraits(checked == true ? .isSelected : [])
     }
 }
 
@@ -250,7 +293,7 @@ struct MacPDFTextAssistant: View {
                             .frame(maxWidth: .infinity, minHeight: 46)
                             .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
                         MacPDFTextBoxControls(state: state)
-                    }.padding(12).frame(width: 260).background(MacPDFPanelSurface(radius: 12)).shadow(radius: 5).offset(y: 56)
+                    }.padding(12).frame(width: 260).background(MacPDFPanelSurface(radius: 12)).shadow(color: .black.opacity(0.18), radius: 7, y: 3).offset(y: 56)
                 }
             }
     }

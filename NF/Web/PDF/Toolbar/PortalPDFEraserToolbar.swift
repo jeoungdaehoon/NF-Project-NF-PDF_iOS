@@ -18,16 +18,16 @@ extension PortalPDFPreviewView {
     var pdfEraserOptionPanel: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                Label("지우개 설정", systemImage: "eraser").font(.headline)
+                optionHeader("지우개 설정", icon: "eraser") { isEraserOptionPresented = false }
+                Divider()
                 ZStack {
-                    RoundedRectangle(cornerRadius: 6).fill(portalTheme.foregroundColor.opacity(0.06))
-                    Capsule().fill(portalTheme.mutedColor).frame(height: 3).padding(.horizontal, 14)
+                    Capsule().fill(portalTheme.accentColor).frame(height: 6).padding(.horizontal, 14)
                     Circle()
                         .fill(portalTheme.surfaceColor)
-                        .frame(width: min(38, eraserSize), height: min(38, eraserSize))
+                        .frame(width: eraserSize, height: eraserSize)
                         .overlay(Circle().strokeBorder(portalTheme.accentColor, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
                 }
-                .frame(height: 42)
+                .frame(height: 70).pdfPreviewSurface()
                 .accessibilityHidden(true)
                 HStack(spacing: 8) {
                     Text("크기").font(.caption)
@@ -38,16 +38,19 @@ extension PortalPDFPreviewView {
                         .foregroundStyle(portalTheme.mutedColor)
                         .fixedSize()
                 }
-                ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
-                        ForEach([12, 24, 40, 64], id: \.self) { size in
-                            Button("\(size)") { eraserSizeRaw = Double(size) }
-                                .buttonStyle(.bordered)
-                                .accessibilityAddTraits(Int(eraserSize) == size ? [.isSelected] : [])
+                HStack(spacing: 5) {
+                    ForEach([12, 24, 40, 64], id: \.self) { size in
+                        Button {
+                            eraserSizeRaw = Double(size)
+                        } label: {
+                            Text("\(size)").font(.callout.monospacedDigit())
+                                .frame(maxWidth: .infinity, minHeight: 32)
+                                .background((Int(eraserSize) == size ? portalTheme.accentColor : portalTheme.mutedColor).opacity(0.16), in: RoundedRectangle(cornerRadius: 7))
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(Int(eraserSize) == size ? [.isSelected] : [])
                     }
                 }
-                .scrollIndicators(.hidden)
             }
             .padding(10)
         }

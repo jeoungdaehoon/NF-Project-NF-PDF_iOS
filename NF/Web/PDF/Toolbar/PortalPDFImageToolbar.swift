@@ -16,40 +16,25 @@ import UIKit
 
 extension PortalPDFPreviewView {
     var pdfImageGalleryPanel: some View {
-        Group {
-            if isMarkupToolbarVertical {
-                ScrollView(.vertical, showsIndicators: false) {
-                    LazyVGrid(
-                        columns: [
-                            GridItem(.flexible(minimum: 40), spacing: 6),
-                            GridItem(.flexible(minimum: 40), spacing: 6)
-                        ],
-                        spacing: 6
-                    ) {
+        VStack(spacing: 8) {
+            optionHeader("이미지 추가", icon: "photo.on.rectangle") { isImageGalleryPresented = false }
+            Divider()
+            ScrollView {
+                if photoLibraryItems.isEmpty {
+                    photoLibraryAddButton
+                    photoLibraryEmptyState
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 58), spacing: 6)], spacing: 6) {
                         photoLibraryAddButton
-                        photoLibraryGridContent
+                        ForEach(photoLibraryItems) { item in photoLibraryItemButton(item) }
                     }
-                    .padding(8)
-                }
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHGrid(
-                        rows: [
-                            GridItem(.flexible(minimum: 40), spacing: 6),
-                            GridItem(.flexible(minimum: 40), spacing: 6)
-                        ],
-                        spacing: 6
-                    ) {
-                        photoLibraryAddButton
-                        photoLibraryGridContent
-                    }
-                    .padding(8)
                 }
             }
         }
+        .padding(12)
         .scrollIndicators(.hidden)
         .frame(width: markupOptionPanelWidth, height: markupOptionPanelHeightForOrientation)
-        .background(pdfEditorPanelBackground(cornerRadius: 10))
+        .background(pdfEditorPanelBackground(cornerRadius: 16))
         .padding(.horizontal, 5)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("사진첩 사진 Grid")
@@ -68,7 +53,7 @@ extension PortalPDFPreviewView {
                 Text("추가")
                     .font(.system(size: 9, weight: .semibold))
             }
-            .frame(width: 40, height: 40)
+            .frame(width: 58, height: 58)
             .foregroundStyle(portalTheme.foregroundColor)
             .background(portalTheme.foregroundColor.opacity(0.08))
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -104,7 +89,7 @@ extension PortalPDFPreviewView {
             Image(uiImage: item.thumbnail)
                 .resizable()
                 .scaledToFill()
-                .frame(width: 40, height: 40)
+                .frame(width: 58, height: 58)
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .overlay {
@@ -123,25 +108,13 @@ extension PortalPDFPreviewView {
         if isPhotoLibraryLoading {
             ProgressView()
                 .tint(portalTheme.accentColor)
-                .frame(width: markupOptionPanelWidth - 16, height: 40)
+                .frame(maxWidth: .infinity, minHeight: 40)
         } else {
             Text(photoLibraryMessage ?? "사진첩에 표시할 사진이 없습니다.")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .frame(width: markupOptionPanelWidth - 24, height: 40)
-        }
-    }
-
-    /// 사진첩 목록이 비어 있을 때도 추가 버튼과 안내 문구가 함께 보이도록 구성합니다.
-    @ViewBuilder
-    var photoLibraryGridContent: some View {
-        if photoLibraryItems.isEmpty {
-            photoLibraryEmptyState
-        } else {
-            ForEach(photoLibraryItems) { item in
-                photoLibraryItemButton(item)
-            }
+                .frame(maxWidth: .infinity, minHeight: 40)
         }
     }
 

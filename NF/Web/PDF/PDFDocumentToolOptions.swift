@@ -309,8 +309,8 @@ struct PDFDocumentToolOptions: View {
                 PDFDocumentMarkerView(style: style, size: 34)
                 Rectangle().fill(style.lineColor).frame(width: 48, height: style.lineWidth)
             }
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .background(tile, in: RoundedRectangle(cornerRadius: 7))
+                .frame(maxWidth: .infinity, minHeight: 74)
+                .pdfPreviewSurface()
                 .accessibilityLabel("선택한 문서 아이콘 미리보기")
             HStack {
                 Text("연결선 색상").font(.caption.weight(.medium))
@@ -413,5 +413,19 @@ struct PDFDocumentToolOptions: View {
         .help(name)
         .accessibilityLabel(name)
         .accessibilityAddTraits(style.rgb == rgb ? .isSelected : [])
+    }
+}
+
+extension View {
+    func pdfPreviewSurface() -> some View {
+        background {
+            Canvas { context, size in
+                for x in stride(from: CGFloat(7), to: size.width, by: 13) {
+                    for y in stride(from: CGFloat(6), to: size.height, by: 13) {
+                        context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 1.5, height: 1.5)), with: .color(.secondary.opacity(0.22)))
+                    }
+                }
+            }.background(Color.primary.opacity(0.055))
+        }.clipShape(RoundedRectangle(cornerRadius: 9))
     }
 }

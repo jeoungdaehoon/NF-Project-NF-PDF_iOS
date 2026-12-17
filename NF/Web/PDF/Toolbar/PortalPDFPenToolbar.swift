@@ -281,14 +281,24 @@ extension PortalPDFPreviewView {
     /// 세로 편집창에서 컬러 팔레트 오른쪽에 표시할 컬러·두께·타입 상세 편집입니다.
     func pdfPenEditingDetails(for editingPenColor: PortalPDFPenColor) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 6).fill(portalTheme.foregroundColor.opacity(0.06))
-                Capsule()
-                    .fill(editingPenColorValue)
-                    .frame(height: min(28, max(2, editingPenLineWidth)))
-                    .padding(.horizontal, 18)
+            optionHeader(selectedTool == .highlighter ? "형광펜 설정" : selectedTool == .neon ? "네온 설정" : selectedTool == .handwriting ? "손글씨 설정" : "펜 설정", icon: "pencil.tip") {
+                self.editingPenColor = nil
             }
-            .frame(height: 38)
+            Divider()
+            ZStack {
+                if selectedTool == .neon && neonKind != .line {
+                    Image(systemName: neonKind == .box ? "rectangle" : "arrow.right")
+                        .font(.system(size: 32, weight: editingPenLineWidth > 4 ? .bold : .regular))
+                        .foregroundStyle(editingPenColorValue)
+                } else {
+                    RoundedRectangle(cornerRadius: selectedTool == .highlighter && selectedHighlighterCap == .soft ? 3 : 24)
+                        .fill(editingPenColorValue)
+                        .frame(height: max(0.5, editingPenLineWidth))
+                        .padding(.horizontal, 18)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 62)
+            .pdfPreviewSurface()
             .accessibilityHidden(true)
 
             ColorPicker("색상", selection: $editingPenColorValue, supportsOpacity: true)

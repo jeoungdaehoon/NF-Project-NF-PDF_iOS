@@ -11,9 +11,12 @@ struct PDFExternalLinkPicker: View {
     var body: some View {
         let link = PDFExternalLink(address)
         VStack(alignment: .leading, spacing: 14) {
-            Label("웹 URL 추가", systemImage: "link").font(.headline)
+            Label("웹 링크 추가", systemImage: "link").font(.headline)
+            Divider()
             TextField("웹 주소", text: $address, prompt: Text("https://"))
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.plain)
+                .padding(12)
+                .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
                 .focused($addressFocused)
                 .accessibilityIdentifier("pdf.webLink.address")
                 #if os(iOS)

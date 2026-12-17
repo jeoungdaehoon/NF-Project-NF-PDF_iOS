@@ -15,16 +15,35 @@ import SwiftUI
 import UIKit
 
 extension PortalPDFPreviewView {
+    func optionHeader(_ title: String, icon: String, close: @escaping () -> Void) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: icon).foregroundStyle(portalTheme.accentColor)
+            Text(title).font(.headline)
+            Spacer(minLength: 0)
+            Button("닫기", systemImage: "xmark", action: close)
+                .labelStyle(.iconOnly).buttonStyle(.plain)
+                .frame(width: 32, height: 32).contentShape(Rectangle())
+        }
+        .foregroundStyle(portalTheme.foregroundColor)
+    }
+
     var pdfShapeOptionPanel: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                Label("도형 설정", systemImage: "square.on.circle").font(.headline)
+                optionHeader("도형 설정", icon: "square.on.circle") {
+                    isShapeOptionPresented = false
+                    isShapeAnnotationSelected = false
+                }
                 Rectangle().fill(portalTheme.borderColor).frame(height: 1)
-                Image(systemName: selectedShapeType.systemImageName)
-                    .font(.system(size: 25))
-                    .foregroundStyle(selectedShapeLineColor)
-                    .frame(maxWidth: .infinity, minHeight: 38)
-                    .background(selectedShapeFillColor, in: RoundedRectangle(cornerRadius: 6))
+                Canvas { context, size in
+                    let width: CGFloat = selectedShapeType == .circle ? 40 : 64
+                    let bounds = CGRect(x: (size.width - width) / 2, y: (size.height - 40) / 2, width: width, height: 40)
+                    let path = Path(PortalPDFShapePath.make(selectedShapeType, in: bounds, yAxisPointsDown: true).cgPath)
+                    context.fill(path, with: .color(selectedShapeFillColor))
+                    context.stroke(path, with: .color(selectedShapeLineColor), lineWidth: 2)
+                }
+                    .frame(height: 64)
+                    .pdfPreviewSurface()
                     .accessibilityHidden(true)
                 ViewThatFits(in: .horizontal) {
                     HStack {
@@ -36,7 +55,8 @@ extension PortalPDFPreviewView {
                         shapeColorPicker(title: "배경", selection: $selectedShapeFillColor)
                     }
                 }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 4)], spacing: 4) {
+                Text(selectedShapeType.title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 5), spacing: 5) {
                     ForEach(PortalPDFShapeType.allCases) { shape in
                         Button {
                             selectedShapeType = shape
@@ -45,7 +65,7 @@ extension PortalPDFPreviewView {
                             Image(systemName: shape.systemImageName)
                                 .frame(maxWidth: .infinity, minHeight: 36)
                                 .foregroundStyle(shape == selectedShapeType ? portalTheme.accentColor : portalTheme.foregroundColor)
-                                .background(portalTheme.foregroundColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                                .background(shape == selectedShapeType ? portalTheme.accentColor.opacity(0.17) : portalTheme.foregroundColor.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(shape.title)
@@ -60,20 +80,22 @@ extension PortalPDFPreviewView {
         .tint(portalTheme.accentColor)
         .frame(width: markupOptionPanelWidth, height: markupOptionPanelHeightForOrientation)
         .padding(.horizontal, 5)
-        .background(pdfEditorPanelBackground(cornerRadius: 10))
+        .background(pdfEditorPanelBackground(cornerRadius: 16))
     }
 
     /// 텍스트 박스의 배경·테두리 컬러와 명시적 추가 기능을 제공하는 상세 패널입니다.
     var pdfTextOptionPanel: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                Label("텍스트 설정", systemImage: "textbox").font(.headline)
+                optionHeader("텍스트 설정", icon: "textbox") { isTextOptionPresented = false }
+                Divider()
                 Text("텍스트 박스")
-                    .font(.caption)
+                    .font(.body.weight(.medium))
                     .foregroundStyle(selectedTextColor)
-                    .frame(maxWidth: .infinity, minHeight: 28)
+                    .frame(maxWidth: .infinity, minHeight: 54)
                     .background(selectedTextFillColor, in: RoundedRectangle(cornerRadius: 4))
                     .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(selectedTextBorderColor, lineWidth: 1))
+                    .padding(6).pdfPreviewSurface()
                     .accessibilityHidden(true)
                 HStack(spacing: 6) {
                     compactTextColorPicker(title: "문자", selection: $selectedTextColor)
@@ -89,7 +111,7 @@ extension PortalPDFPreviewView {
         .tint(portalTheme.accentColor)
         .frame(width: markupOptionPanelWidth, height: markupOptionPanelHeightForOrientation)
         .padding(.horizontal, 5)
-        .background(pdfEditorPanelBackground(cornerRadius: 10))
+        .background(pdfEditorPanelBackground(cornerRadius: 16))
     }
 
     /// 문자 패널 폭을 유지하면서 문자·라인·배경 컬러를 구분해 선택합니다.
@@ -102,7 +124,7 @@ extension PortalPDFPreviewView {
                 .labelsHidden()
                 .frame(width: 28, height: 28)
         }
-        .frame(width: 36, height: 46)
+        .frame(maxWidth: .infinity, minHeight: 46)
     }
 
     /// 현재 보이는 PDF 페이지 중앙에 텍스트 박스 주석을 추가하도록 요청합니다.

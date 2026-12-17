@@ -35,22 +35,33 @@ final class MacPDFLiveSurface: ObservableObject {
     // Live PDF coordinates have a top-left origin and negative y below the origin.
     static func backgroundTiles(directory: URL, legacy: Data) throws -> [[String: Any]] {
         let state = try restore(directory: directory, legacy: legacy)
-        let objects = state.objects.filter { !$0.isTransient && $0.page == 0 }
-        let annotations = state.document.page(at: 0)?.annotations ?? []
-        let rects = objects.filter { $0.kind != .connector }.map { object in
-            MacPDFObjectRenderer.corners(object).reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
-                .insetBy(dx: -max(16, object.style.width), dy: -max(16, object.style.width))
-        } + annotations.map(\.bounds)
-        let bounds = rects.reduce(CGRect.null) { $0.union($1) }
-        guard !bounds.isNull else { return [] }
-        guard bounds.width <= 32768, bounds.height <= 500000 else { throw CocoaError(.fileReadTooLarge) }
+        let all = state.objects.filter { !$0.isTransient && $0.page == 0 }
         var tiles: [[String: Any]] = []
         var total = 0
+        for layer in [MacPDFObject.MarkupLayer.back, .front] {
+            let objects = all.filter { $0.markupLayer == layer }
+            try appendTiles(objects, layer: layer, all: all, tiles: &tiles, total: &total)
+        }
+        return tiles
+    }
+
+    private static func appendTiles(_ objects: [MacPDFObject], layer: MacPDFObject.MarkupLayer,
+                                    all: [MacPDFObject], tiles: inout [[String: Any]], total: inout Int) throws {
+        // Hidden shapes can still anchor a visible connector.
+        let rects = objects.map { object -> CGRect in
+            let rect = object.kind == .connector
+                ? MacPDFObjectRenderer.connectorPath(object, objects: all)?.boundingBoxOfPath ?? .null
+                : MacPDFObjectRenderer.corners(object).reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
+            return rect.insetBy(dx: -max(16, object.style.width * 4), dy: -max(16, object.style.width * 4))
+        }
+        let bounds = rects.reduce(CGRect.null) { $0.union($1) }
+        guard !bounds.isNull else { return }
+        guard bounds.width <= 32768, bounds.height <= 500000 else { throw CocoaError(.fileReadTooLarge) }
         for y in stride(from: max(0, floor(-bounds.maxY)), to: ceil(-bounds.minY), by: 1024) {
             for x in stride(from: max(0, floor(bounds.minX)), to: ceil(bounds.maxX), by: 1024) {
                 let w = min(1024, ceil(bounds.maxX) - x), h = min(1024, ceil(-bounds.minY) - y)
                 let tile = CGRect(x: x, y: -y - h, width: w, height: h)
-                if !objects.contains(where: { $0.kind == .connector }) && !rects.contains(where: { $0.intersects(tile) }) { continue }
+                if !rects.contains(where: { $0.intersects(tile) }) { continue }
                 let png: Data = try autoreleasepool {
                     guard let ctx = CGContext(data: nil, width: Int(w * 2), height: Int(h * 2), bitsPerComponent: 8,
                         bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
@@ -60,18 +71,16 @@ final class MacPDFLiveSurface: ObservableObject {
                     NSGraphicsContext.saveGraphicsState()
                     defer { NSGraphicsContext.restoreGraphicsState() }
                     NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-                    for annotation in annotations { annotation.draw(with: .mediaBox, in: ctx) }
-                    for object in objects { MacPDFObjectRenderer.draw(object, objects: objects, context: ctx) }
+                    for object in objects { MacPDFObjectRenderer.draw(object, objects: all, context: ctx) }
                     guard let image = ctx.makeImage(), let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
                         else { throw CocoaError(.fileReadUnknown) }
                     return data
                 }
                 total += png.count
                 guard total < 24 * 1024 * 1024, tiles.count < 128 else { throw CocoaError(.fileReadTooLarge) }
-                tiles.append(["x": x, "y": y, "width": w, "height": h, "src": "data:image/png;base64," + png.base64EncodedString()])
+                tiles.append(["layer": layer.rawValue, "x": x, "y": y, "width": w, "height": h, "src": "data:image/png;base64," + png.base64EncodedString()])
             }
         }
-        return tiles
     }
 
     func open(directory: URL, legacy: Data) throws {
@@ -184,6 +193,7 @@ private enum LegacyLivePDFAnnotations {
         let color, background, shape, text, image, source, target: String?
         let points: [[Double]]?
         let fill: Bool?
+        let markupLayer: String?
     }
 
     static func read(_ data: Data) throws -> [MacPDFObject] {
@@ -200,6 +210,7 @@ private enum LegacyLivePDFAnnotations {
             style.width = max(0.1, annotation.width ?? style.width)
             var object = MacPDFObject(page: 0, kind: .shape, bounds: .zero, style: style)
             object.id = id
+            object.markupLayer = annotation.markupLayer.flatMap(MacPDFObject.MarkupLayer.init(rawValue:))
             switch annotation.kind {
             case "pen", "highlighter", "handwriting":
                 guard let samples = annotation.points, !samples.isEmpty,

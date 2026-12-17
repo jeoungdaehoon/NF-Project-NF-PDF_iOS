@@ -12,6 +12,15 @@ enum MacPDFToolbarLayout {
         CGSize(width: max(1, viewport.width - 2 * sideInset) / scale,
                height: max(1, viewport.height - topInset - bottomInset) / scale)
     }
+    // Zero means the default length. Keep the preference intact on narrow panes.
+    static func size(vertical: Bool, lengths: CGSize, available: CGSize) -> CGSize {
+        let length = vertical ? lengths.height : lengths.width
+        let preferred = length > 0 ? max(200, length) : (vertical ? 416 : 736)
+        return vertical
+            ? CGSize(width: 58, height: min(preferred, available.height))
+            : CGSize(width: min(preferred, available.width), height: horizontalHeight)
+    }
+
     static func clamp(_ offset: CGSize, toolbar: CGSize, viewport: CGSize, scale: CGFloat) -> CGSize {
         let x = max(0, (viewport.width - toolbar.width * scale) / 2 - sideInset)
         let y = max(0, viewport.height - bottomInset - topInset - toolbar.height * scale)
@@ -21,7 +30,7 @@ enum MacPDFToolbarLayout {
     static func optionsPanel(near toolbar: CGRect, in viewport: CGSize, vertical: Bool,
                              preferredHeight: CGFloat = 384) -> (frame: CGRect, alignment: Alignment) {
         let inset: CGFloat = 8, gap: CGFloat = 8
-        let width = min(344, max(1, viewport.width - 2 * inset))
+        let width = min(382, max(1, viewport.width - 2 * inset))
         let height = min(preferredHeight, max(1, viewport.height - 2 * inset))
         let left = toolbar.minX - gap - inset
         let right = viewport.width - inset - toolbar.maxX - gap
@@ -54,44 +63,63 @@ struct MacPDFToolbarBounds: PreferenceKey {
     }
 }
 
-struct MacPDFToolPalette<Content: View>: View {
+private struct ToolbarScroller<Content: View>: View {
     let vertical: Bool
-    let availableSize: CGSize
-    var onExitMarkup: (() -> Void)?
     @ViewBuilder var content: () -> Content
+    @State private var tools = CGRect.zero
+    private let arrowLength: CGFloat = 22
 
     var body: some View {
-        Group {
-            if vertical {
-                VStack(spacing: 8) {
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(spacing: 8, content: content)
+        GeometryReader { area in
+            let length = vertical ? area.size.height : area.size.width
+            let extent = vertical ? tools.height : tools.width
+            let overflow = extent > length + 0.5
+            let visible = max(1, length - (overflow ? 2 * arrowLength : 0))
+            let limit = max(0, extent - visible)
+            let position = vertical ? -tools.minY : -tools.minX
+            let stack = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+            let items = vertical ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+            ScrollViewReader { proxy in
+                stack {
+                    if overflow {
+                        arrow(forward: false, enabled: position > 0.5) {
+                            page(proxy, to: position - visible * 0.85, limit: limit)
+                        }
                     }
-                    exitMarkupButton
-                }
-                .frame(width: 42, height: min(400, max(30, availableSize.height - 16)))
-            } else {
-                HStack(spacing: 8) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8, content: content)
+                    ScrollView(vertical ? .vertical : .horizontal, showsIndicators: false) {
+                        items { content() }
+                            .fixedSize()
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { tools = $0 }
+                            .id("tools")
                     }
-                    exitMarkupButton
+                    if overflow {
+                        arrow(forward: true, enabled: position < limit - 0.5) {
+                            page(proxy, to: position + visible * 0.85, limit: limit)
+                        }
+                    }
                 }
-                .frame(width: min(720, max(32, availableSize.width - 16)), height: MacPDFToolbarLayout.horizontalHeight - 16)
+                .frame(width: area.size.width, height: area.size.height)
             }
         }
-        .padding(8)
-        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.12), lineWidth: 1).allowsHitTesting(false))
-        .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
     }
 
-    @ViewBuilder private var exitMarkupButton: some View {
-        if let onExitMarkup {
-            MacPDFActionButton(title: "", symbol: "rectangle.portrait.and.arrow.right",
-                               identifier: "pdf.live.exit", accessibilityTitle: "마크업 비활성화", action: onExitMarkup)
-                .frame(width: 32, height: 30)
-        }
+    // Align the same fraction of the tool strip and viewport. Leave overlap
+    // between pages so a partially visible button is reachable in one click.
+    private func page(_ proxy: ScrollViewProxy, to offset: CGFloat, limit: CGFloat) {
+        guard limit > 0 else { return }
+        let fraction = min(1, max(0, offset / limit))
+        proxy.scrollTo("tools", anchor: vertical ? UnitPoint(x: 0.5, y: fraction) : UnitPoint(x: fraction, y: 0.5))
+    }
+
+    private func arrow(forward: Bool, enabled: Bool, action: @escaping () -> Void) -> some View {
+        let symbol = vertical ? (forward ? "chevron.down" : "chevron.up") : (forward ? "chevron.right" : "chevron.left")
+        return MacPDFActionButton(title: "", symbol: symbol,
+                                  identifier: forward ? "pdf.toolbar.next" : "pdf.toolbar.previous",
+                                  accessibilityTitle: forward ? "다음 도구 보기" : "이전 도구 보기", action: action)
+            .frame(width: vertical ? 32 : arrowLength, height: vertical ? arrowLength : 30)
+            .background(Color.primary.opacity(enabled ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 5))
+            .disabled(!enabled)
+            .opacity(enabled ? 1 : 0.25)
     }
 }
 
@@ -120,52 +148,104 @@ struct MacPDFToolPaletteButton: View {
     }
 }
 
-private struct ToolbarSizePreference: PreferenceKey {
-    static let defaultValue = CGSize.zero
-    static func reduce(value: inout CGSize, nextValue: () -> CGSize) { value = nextValue() }
-}
-
 /// Own live movement here, not in the editor: dragging must not rebuild the
 /// PDF canvas. Only the final, bounded position is published/persisted.
 struct MacPDFMovableToolbar<Content: View>: View {
     @ObservedObject var state: MacPDFEditorState
     let viewport: CGSize
-    @ViewBuilder var content: (MacPDFToolbarDragHandle, CGSize) -> Content
-    @State private var measuredSize = CGSize.zero
-    @State private var measuredVertical: Bool?
+    var onExitMarkup: (() -> Void)?
+    @ViewBuilder var content: () -> Content
     @State private var drag: DragSession?
+    @State private var resize: ResizeSession?
     private struct DragSession { let origin: CGSize; var offset: CGSize }
-    private var scale: CGFloat { CGFloat(state.toolbarScale) }
-    private var availableSize: CGSize { MacPDFToolbarLayout.availableSize(in: viewport, scale: scale) }
-    private var toolbarSize: CGSize {
-        if measuredVertical == state.verticalToolbar, measuredSize.width > 0, measuredSize.height > 0 { return measuredSize }
-        return state.verticalToolbar
-            ? CGSize(width: 58, height: min(416, availableSize.height))
-            : CGSize(width: min(736, availableSize.width), height: MacPDFToolbarLayout.horizontalHeight)
+    private struct ResizeSession {
+        let size: CGSize
+        let origin: CGSize
+        var lengths: CGSize
+        var offset: CGSize
     }
+    private var scale: CGFloat { CGFloat(state.toolbarScale) }
+    private var vertical: Bool { state.verticalToolbar }
+    private func size(for lengths: CGSize) -> CGSize {
+        MacPDFToolbarLayout.size(vertical: vertical, lengths: lengths,
+                                 available: MacPDFToolbarLayout.availableSize(in: viewport, scale: scale))
+    }
+    private var toolbarSize: CGSize { size(for: resize?.lengths ?? state.toolbarLengths) }
     private func bounded(_ offset: CGSize) -> CGSize {
         MacPDFToolbarLayout.clamp(offset, toolbar: toolbarSize, viewport: viewport, scale: scale)
     }
+
     var body: some View {
-        content(MacPDFToolbarDragHandle(isLocked: state.paletteLocked, onBegan: beginDrag, onChanged: updateDrag, onEnded: endDrag), availableSize)
-            .background(GeometryReader { geometry in Color.clear.preference(key: ToolbarSizePreference.self, value: geometry.size) })
-            .onPreferenceChange(ToolbarSizePreference.self) { size in
-                if size.width > 0, size.height > 0, size != measuredSize || measuredVertical != state.verticalToolbar {
-                    measuredSize = size; measuredVertical = state.verticalToolbar
-                }
+        let stack = vertical ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+        stack {
+            MacPDFToolbarDragHandle(isLocked: state.paletteLocked, onBegan: beginDrag, onChanged: updateDrag, onEnded: endDrag)
+                .frame(width: 32, height: 30)
+            ToolbarScroller(vertical: vertical, content: content)
+            if let onExitMarkup {
+                MacPDFActionButton(title: "", symbol: "rectangle.portrait.and.arrow.right",
+                                   identifier: "pdf.live.exit", accessibilityTitle: "마크업 비활성화", action: onExitMarkup)
+                    .frame(width: 32, height: 30)
             }
-            .anchorPreference(key: MacPDFToolbarBounds.self, value: .bounds) { $0 }
-            .scaleEffect(scale, anchor: .bottom)
-            .offset(bounded(drag?.offset ?? state.toolbarOffset))
-            .padding(.bottom, MacPDFToolbarLayout.bottomInset)
-            .transaction { $0.animation = nil; $0.disablesAnimations = true }
-            .onChange(of: state.paletteLocked) { _, locked in if locked { drag = nil } }
-            .onChange(of: state.verticalToolbar) { _, _ in drag = nil }
-            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
-                if notification.object as? NSWindow === state.canvas?.window { drag = nil }
-            }
-            .onDisappear { drag = nil }
+            MacPDFToolbarDragHandle(isLocked: false, resizeAxis: vertical ? .vertical : .horizontal,
+                                    onReset: resetLength, onBegan: beginResize, onChanged: updateResize, onEnded: endResize)
+                .frame(width: vertical ? 32 : 18, height: vertical ? 18 : 30)
+        }
+        .padding(8)
+        .frame(width: toolbarSize.width, height: toolbarSize.height)
+        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.12), lineWidth: 1).allowsHitTesting(false))
+        .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
+        .anchorPreference(key: MacPDFToolbarBounds.self, value: .bounds) { $0 }
+        .scaleEffect(scale, anchor: .bottom)
+        .offset(bounded(resize?.offset ?? drag?.offset ?? state.toolbarOffset))
+        .padding(.bottom, MacPDFToolbarLayout.bottomInset)
+        .transaction { $0.animation = nil; $0.disablesAnimations = true }
+        .onChange(of: state.paletteLocked) { _, locked in if locked { drag = nil } }
+        .onChange(of: vertical) { _, _ in drag = nil; resize = nil }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
+            if notification.object as? NSWindow === state.canvas?.window { drag = nil; resize = nil }
+        }
+        .onDisappear { drag = nil; resize = nil }
     }
+
+    private func beginResize() {
+        let origin = bounded(state.toolbarOffset)
+        resize = ResizeSession(size: toolbarSize, origin: origin, lengths: state.toolbarLengths, offset: origin)
+    }
+    private func updateResize(_ translation: CGSize) {
+        guard var session = resize else { return }
+        var requested = state.toolbarLengths
+        if vertical { requested.height = max(1, session.size.height + translation.height / scale) }
+        else { requested.width = max(1, session.size.width + translation.width / scale) }
+        let result = size(for: requested)
+        // The toolbar is anchored at bottom center. Keep its leading edge
+        // stationary until the opposite end reaches the viewport boundary.
+        session.offset = session.origin
+        session.lengths = state.toolbarLengths
+        if vertical {
+            if result.height != session.size.height { session.lengths.height = result.height }
+            session.offset.height += (result.height - session.size.height) * scale
+        } else {
+            if result.width != session.size.width { session.lengths.width = result.width }
+            session.offset.width += (result.width - session.size.width) * scale / 2
+        }
+        resize = session
+    }
+    private func endResize(_ translation: CGSize) {
+        updateResize(translation)
+        guard let session = resize else { return }
+        let offset = bounded(session.offset)
+        resize = nil
+        guard session.lengths != state.toolbarLengths else { return }
+        state.toolbarLengths = session.lengths
+        state.toolbarOffset = offset
+        state.rememberSettings()
+    }
+    private func resetLength() {
+        if vertical { state.toolbarLengths.height = 0 } else { state.toolbarLengths.width = 0 }
+        state.rememberSettings()
+    }
+
     private func beginDrag() {
         guard !state.paletteLocked else { return }
         let origin = bounded(state.toolbarOffset)
@@ -190,19 +270,33 @@ struct MacPDFMovableToolbar<Content: View>: View {
 /// This handle never takes keyboard focus away from the PDF/text editor.
 struct MacPDFToolbarDragHandle: NSViewRepresentable {
     let isLocked: Bool
+    var resizeAxis: Axis?
+    var onReset: (() -> Void)?
     let onBegan: () -> Void
     let onChanged: (CGSize) -> Void
     let onEnded: (CGSize) -> Void
     func makeNSView(context: Context) -> HandleView {
         let view = HandleView()
         view.imageScaling = .scaleProportionallyDown
-        view.identifier = NSUserInterfaceItemIdentifier("pdf.toolbar.move")
+        let identifier = resizeAxis == nil ? "pdf.toolbar.move" : "pdf.toolbar.resize"
+        view.identifier = NSUserInterfaceItemIdentifier(identifier)
         view.setAccessibilityElement(true); view.setAccessibilityRole(.image)
-        view.setAccessibilityIdentifier("pdf.toolbar.move"); view.setAccessibilityLabel("도구창 이동")
+        view.setAccessibilityIdentifier(identifier)
+        view.setAccessibilityLabel(resizeAxis == nil ? "도구창 이동" : "도구창 길이 조절")
         updateNSView(view, context: context); return view
     }
     func updateNSView(_ view: HandleView, context: Context) {
         view.isLocked = isLocked; view.onBegan = onBegan; view.onChanged = onChanged; view.onEnded = onEnded
+        view.resizeAxis = resizeAxis
+        view.onReset = onReset
+        if let resizeAxis {
+            view.image = NSImage(systemSymbolName: resizeAxis == .vertical ? "arrow.up.and.down" : "arrow.left.and.right",
+                                 accessibilityDescription: "도구창 길이 조절")?
+                .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
+            view.contentTintColor = .secondaryLabelColor
+            view.toolTip = "드래그하여 도구창 길이 조절 · 두 번 클릭하면 기본 길이로 복원"
+            return
+        }
         view.image = NSImage(systemSymbolName: isLocked ? "lock" : "arrow.up.and.down.and.arrow.left.and.right", accessibilityDescription: "도구창 이동")?
             .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
         view.contentTintColor = .labelColor
@@ -210,11 +304,27 @@ struct MacPDFToolbarDragHandle: NSViewRepresentable {
     }
     final class HandleView: NSImageView {
         var isLocked = false
+        var onReset: (() -> Void)?
+        var resizeAxis: Axis? {
+            didSet {
+                guard oldValue != resizeAxis else { return }
+                invalidateIntrinsicContentSize()
+                window?.invalidateCursorRects(for: self)
+            }
+        }
+        override func resetCursorRects() {
+            super.resetCursorRects()
+            if let resizeAxis {
+                addCursorRect(bounds, cursor: resizeAxis == .vertical ? .resizeUpDown : .resizeLeftRight)
+            }
+        }
         var onBegan: (() -> Void)?, onChanged: ((CGSize) -> Void)?, onEnded: ((CGSize) -> Void)?
         private var origin: CGPoint?
         override var acceptsFirstResponder: Bool { false }
         override var mouseDownCanMoveWindow: Bool { false }
-        override var intrinsicContentSize: NSSize { NSSize(width: 32, height: 30) }
+        override var intrinsicContentSize: NSSize {
+            NSSize(width: resizeAxis == .horizontal ? 18 : 32, height: resizeAxis == .vertical ? 18 : 30)
+        }
         override func hitTest(_ point: NSPoint) -> NSView? {
             guard !isHidden, bounds.contains(convert(point, from: superview)) else { return nil }
             return self
@@ -222,6 +332,7 @@ struct MacPDFToolbarDragHandle: NSViewRepresentable {
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func mouseDown(with event: NSEvent) {
             guard !isLocked else { return }
+            if event.clickCount == 2, let onReset { onReset(); return }
             origin = event.locationInWindow; onBegan?()
         }
         override func mouseDragged(with event: NSEvent) {

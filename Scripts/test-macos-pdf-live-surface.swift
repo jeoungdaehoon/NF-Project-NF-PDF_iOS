@@ -17,6 +17,7 @@ import SwiftUI
         try surface.open(directory: directory, legacy: Data())
         surface.editor?.verticalToolbar = false
         surface.editor?.toolbarOffset = .zero
+        surface.editor?.toolbarLengths = .zero
         surface.editor?.toolbarScale = 1
         let source = Color(red: 0.9, green: 0.18, blue: 0.12)
         let host = NSHostingView(rootView: source.overlay(alignment: .topLeading) { MacPDFLiveEditor(surface: surface) })
@@ -46,6 +47,38 @@ import SwiftUI
             }
             try checkToolbar(in: host, surface: surface)
         }
+        guard let editor = surface.editor else { throw failure("Missing live editor") }
+        let marks = [50, 150, 250].map { x in
+            MacPDFObject(page: 0, kind: .shape, bounds: CGRect(x: x, y: -230, width: 60, height: 30))
+        }
+        editor.objects = marks
+        editor.selectObjects([marks[0].id], showMenu: true)
+        editor.selectionViewRect = CGRect(x: 50, y: 200, width: 60, height: 30)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        guard let more = button("pdf.object.more", in: host) else { throw failure("Missing selection bubble") }
+        more.performClick(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        let popups = NSApp.windows.compactMap { $0.contentView }
+        guard let front = popups.compactMap({ button("pdf.object.markup.front", in: $0) }).first,
+              popups.contains(where: { button("pdf.object.markup.back", in: $0) != nil }),
+              popups.contains(where: { button("pdf.object.front", in: $0) != nil }) else {
+            throw failure("Missing object order or activation actions")
+        }
+        front.performClick(nil)
+        guard editor.selectionUses(.front) else { throw failure("Bubble did not set the selected layer") }
+        editor.selectObjects([marks[1].id], showMenu: false)
+        editor.toggleMarkupLayer(.back)
+        editor.toggleMarkupLayer(.back)
+        guard editor.selected?.markupLayer == nil else { throw failure("Failed to clear activation") }
+        editor.undo()
+        guard editor.objects[1].markupLayer == .back, editor.objects[2].markupLayer == nil, editor.persist() else {
+            throw failure("Selection, undo or save failed")
+        }
+        let tiles = try MacPDFLiveSurface.backgroundTiles(directory: directory, legacy: Data())
+        guard tiles.compactMap({ $0["layer"] as? String }) == ["back", "front"],
+              tiles.allSatisfy({ ($0["width"] as? CGFloat ?? 1000) < 150 }) else {
+            throw failure("Unassigned shapes or wrong layer in preview")
+        }
         var layoutUpdates = 0
         let observation = surface.$frame.dropFirst().sink { _ in layoutUpdates += 1 }
         guard let fixedFrame = surface.viewport else { throw failure("Live viewport missing.") }
@@ -67,23 +100,33 @@ import SwiftUI
         print("PASS: live PDF canvas shows the portal body after resize and attachment PDFs retain PDFKit scrolling")
     }
 
+    @MainActor static func button(_ id: String, in view: NSView) -> NSButton? {
+        control(id, in: view) as? NSButton
+    }
+
+    @MainActor static func control(_ id: String, in view: NSView) -> NSView? {
+        if view.identifier?.rawValue == id { return view }
+        return view.subviews.lazy.compactMap { control(id, in: $0) }.first
+    }
+
     @MainActor static func checkToolbar(in host: NSView, surface: MacPDFLiveSurface) throws {
-        func button(_ id: String, in view: NSView) -> NSButton? {
-            if view.identifier?.rawValue == id { return view as? NSButton }
-            return view.subviews.lazy.compactMap { button(id, in: $0) }.first
-        }
         guard let rotate = button("pdf.toolbar.rotate", in: host),
               let edit = button("pdf.tool.editBody", in: host),
               let exit = button("pdf.live.exit", in: host),
+              let next = button("pdf.toolbar.next", in: host), next.isEnabled,
+              let grip = control("pdf.toolbar.resize", in: host),
               exit.accessibilityLabel() == "마크업 비활성화" else {
             throw failure("The markup toolbar is missing its rotation, body edit, or exit button.")
         }
         let rotateRect = rotate.convert(rotate.bounds, to: host)
         let editRect = edit.convert(edit.bounds, to: host)
         let exitRect = exit.convert(exit.bounds, to: host)
+        let gripRect = grip.convert(grip.bounds, to: host)
         guard abs(editRect.minX - rotateRect.maxX - 8) < 1,
               abs(editRect.midY - rotateRect.midY) < 3,
-              exitRect.maxX <= host.bounds.maxX - 8, exitRect.maxX >= host.bounds.maxX - 24,
+              gripRect.maxX <= host.bounds.maxX - 8, gripRect.maxX >= host.bounds.maxX - 24,
+              abs(gripRect.minX - exitRect.maxX - 8) < 1,
+              next.convert(next.bounds, to: host).maxX <= exitRect.minX,
               abs(exitRect.midY - editRect.midY) < 3 else {
             throw failure("Toolbar layout in \(host.bounds): rotate \(rotateRect), body edit \(editRect), exit \(exitRect).")
         }

@@ -46,7 +46,11 @@ struct MacPDFEditorView: View {
     @State private var photo: PhotosPickerItem?
     @State private var modal: Modal?
     @State private var showReset = false
-    @State private var connectorSettingsExpanded = false
+    private enum OptionsPage: String {
+        case palette = "도구창 설정", pressure = "필압과 선 끝", border = "텍스트 박스 테두리"
+        case selected = "선택 개체", connector = "연결선 설정"
+    }
+    @State private var optionsPage: OptionsPage?
     @GestureState private var paletteDrag = CGSize.zero
     private var detachedPaletteVisible: Bool { (state.alwaysShowPalette || state.paletteDetached) && !state.presentation && !freeNotes.documentTool }
     enum Modal: String, Identifiable { case crop, board, imageEditor, systemImageEditor; var id: String { rawValue } }
@@ -77,8 +81,11 @@ struct MacPDFEditorView: View {
                                 }
                             }
                         if !state.presentation {
-                            MacPDFMovableToolbar(state: state, viewport: geometry.size) { handle, size in
-                                floatingToolbar(handle: handle, availableSize: size)
+                            MacPDFMovableToolbar(state: state, viewport: geometry.size, onExitMarkup: liveSurface.map { surface in
+                                { surface.close() }
+                            }) {
+                                toolbarUtilities
+                                toolButtons
                             }
                         } else {
                             Button("프레젠테이션 종료") { state.presentation = false }
@@ -91,7 +98,7 @@ struct MacPDFEditorView: View {
                     }
                     .overlay(alignment: .topLeading) {
                         if state.menuVisible && !state.isTextEditing && !state.selection.isEmpty && !state.presentation {
-                            MacPDFObjectMenu(state: state, canvasSize: geometry.size, onImageAction: handleImageAction)
+                            MacPDFObjectMenu(state: state, canvasSize: geometry.size, documentMarkup: liveSurface != nil, onImageAction: handleImageAction)
                         }
                     }
                     .overlay(alignment: .top) {
@@ -241,15 +248,6 @@ struct MacPDFEditorView: View {
         if let onToggleFullscreen { onToggleFullscreen() }
         else { state.canvas?.window?.toggleFullScreen(nil) }
     }
-    private func floatingToolbar(handle: MacPDFToolbarDragHandle, availableSize: CGSize) -> some View {
-        MacPDFToolPalette(vertical: state.verticalToolbar, availableSize: availableSize, onExitMarkup: liveSurface.map { surface in
-            { surface.close() }
-        }) {
-            toolbarUtilities(handle: handle)
-            toolButtons
-        }
-    }
-
     private var liveZoomBottomInset: CGFloat {
         if state.verticalToolbar { return 12 }
         return MacPDFToolbarLayout.bottomInset + MacPDFToolbarLayout.horizontalHeight * CGFloat(state.toolbarScale) + 8
@@ -259,13 +257,13 @@ struct MacPDFEditorView: View {
     // the size of a separate popover window while SwiftUI lays out the toolbar.
     private func toolOptionsPanel(near toolbar: CGRect, in viewport: CGSize) -> some View {
         let placement = MacPDFToolbarLayout.optionsPanel(near: toolbar, in: viewport, vertical: state.verticalToolbar,
-                                                        preferredHeight: freeNotes.documentTool ? 520 : 384)
+                                                        preferredHeight: 562)
         let rect = placement.frame
         return options(maxHeight: max(1, rect.height - 24), onClose: closeToolOptions)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
-            .background(MacPDFPanelSurface(radius: 12))
-            .shadow(radius: 5)
+            .background(MacPDFPanelSurface(radius: 15))
+            .shadow(color: .black.opacity(0.17), radius: 12, y: 5)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("pdf.toolOptions.panel")
             .onExitCommand(perform: closeToolOptions)
@@ -275,11 +273,11 @@ struct MacPDFEditorView: View {
     }
 
     private func closeToolOptions() {
+        optionsPage = nil
         state.optionsTool = nil
         freeNotes.showsDocumentOptions = false
     }
-    @ViewBuilder private func toolbarUtilities(handle: MacPDFToolbarDragHandle) -> some View {
-                handle.frame(width: 32, height: 30)
+    @ViewBuilder private var toolbarUtilities: some View {
                 MacPDFActionButton(title: "", symbol: "slider.horizontal.3", identifier: "pdf.toolOptions.toggle", accessibilityTitle: "도구 상세 설정") {
                     if freeNotes.webLinkTool { return }
                     if freeNotes.documentTool { freeNotes.showsDocumentOptions.toggle() }
@@ -336,9 +334,15 @@ struct MacPDFEditorView: View {
     private func selectTool(_ tool: MacPDFTool) {
         liveSurface?.editsSource = false
         freeNotes.documentTool = false
+        optionsPage = nil
         state.selectTool(tool)
+        if tool == .connector && state.connectorEnabled {
+            optionsPage = .connector
+            state.optionsTool = state.tool
+        }
     }
     private func selectDocumentTool() {
+        optionsPage = nil
         if freeNotes.documentTool && !freeNotes.webLinkTool {
             freeNotes.showsDocumentOptions.toggle()
             return
@@ -358,55 +362,114 @@ struct MacPDFEditorView: View {
         freeNotes.selectWebLinkTool()
     }
     private func options(maxHeight: CGFloat = 360, onClose: (() -> Void)? = nil) -> some View {
-        MacPDFCompactOptions(maxHeight: maxHeight) {
-            VStack(alignment: .leading, spacing: 10) {
-                MacPDFToolOptionsHeader(title: freeNotes.documentTool ? "문서 설정" : "\(state.tool.title) 설정",
-                                        symbol: freeNotes.documentTool ? "doc.text" : state.tool.symbol, onClose: onClose)
-                if liveSurface != nil {
-                    Stepper("이동 간격  \(moveStep) px", value: $moveStep, in: 1...20)
-                        .accessibilityIdentifier("markup.moveStep")
-                }
-                if freeNotes.documentTool {
-                    PDFDocumentToolOptions(style: Binding(get: { freeNotes.configuredMarkerStyle }, set: { freeNotes.configuredMarkerStyle = $0 }),
-                                              recent: freeNotes.recentDocumentIcons,
-                                              onChooseIcon: freeNotes.chooseDocumentIcon)
-                } else {
-                    toolOptions
-                    if state.tool == .text || state.selected?.kind == .text { textOptions }
-                    if state.connectorEnabled || state.selected?.kind == .connector {
-                        DisclosureGroup("연결선 설정", isExpanded: $connectorSettingsExpanded) {
-                            connectorOptions.padding(.top, 8)
-                        }
-                    }
-                    if !state.selection.isEmpty {
-                        DisclosureGroup("선택 객체") { selectedOptions.padding(.top, 8) }
+        let title = freeNotes.documentTool ? "문서 설정" : "\(state.tool.title) 설정"
+        return VStack(spacing: 10) {
+            MacPDFToolOptionsHeader(title: optionsPage?.rawValue ?? title,
+                symbol: freeNotes.documentTool ? "doc.text" : state.tool.symbol,
+                onBack: optionsPage == nil ? nil : { optionsPage = nil }, onClose: onClose)
+            MacPDFCompactOptions(maxHeight: max(1, maxHeight - 40)) {
+                VStack(alignment: .leading, spacing: 10) {
+                    switch optionsPage {
+                    case .palette: paletteSettings
+                    case .pressure: pressureSettings
+                    case .border: textBorderSettings
+                    case .selected: selectedOptions
+                    case .connector: connectorOptions
+                    case nil: mainOptions
                     }
                 }
-                Divider()
-                DisclosureGroup("도구창 설정") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        panelSlider("도구창 크기", value: $state.toolbarScale, in: 0.7...1.5, display: "\(Int(state.toolbarScale * 100))%")
-                        Toggle("세로 배치", isOn: $state.verticalToolbar)
-                        Toggle("위치 잠금", isOn: $state.paletteLocked)
-                        Toggle("필기 팔레트 항상 열기", isOn: $state.alwaysShowPalette)
-                        Toggle("상세 팔레트 분리", isOn: $state.paletteDetached)
-                        DisclosureGroup("팔레트 크기") {
-                            panelSlider("너비", value: Binding(get: { Double(state.paletteSize.width) }, set: { state.paletteSize.width = $0 }),
-                                        in: 280...600, display: "\(Int(state.paletteSize.width)) pt")
-                            panelSlider("높이", value: Binding(get: { Double(state.paletteSize.height) }, set: { state.paletteSize.height = $0 }),
-                                        in: 220...650, display: "\(Int(state.paletteSize.height)) pt")
-                        }
-                        Button("현재 색상·두께·필압 설정 저장") { state.rememberSettings() }
-                    }
-                    .padding(.top, 8)
-                }
+                .buttonStyle(.borderless)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .font(.system(size: 13))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(2)
             }
-            .padding(1)
-            .onChange(of: state.selected?.kind) { _, kind in
-                if kind == .connector { connectorSettingsExpanded = true }
-            }
+            .id(optionsPage?.rawValue ?? title)
         }
-        .onDisappear { state.rememberSettings() }
+        .onChange(of: state.selected?.kind) { _, kind in
+            if kind == .connector { optionsPage = .connector }
+            else if optionsPage == .selected || optionsPage == .connector { optionsPage = nil }
+        }
+        .onDisappear { optionsPage = nil; state.rememberSettings() }
+    }
+
+    private func navigationRow(_ page: OptionsPage, symbol: String, detail: String = "") -> some View {
+        Button { optionsPage = page } label: {
+            HStack(spacing: 9) {
+                Image(systemName: symbol).frame(width: 18).foregroundStyle(.secondary)
+                Text(page.rawValue)
+                Spacer(minLength: 2)
+                Text(detail).foregroundStyle(.secondary).font(.caption).lineLimit(1)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(minHeight: 30).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    @ViewBuilder private var mainOptions: some View {
+        if freeNotes.documentTool {
+            PDFDocumentToolOptions(style: Binding(get: { freeNotes.configuredMarkerStyle }, set: { freeNotes.configuredMarkerStyle = $0 }),
+                                   recent: freeNotes.recentDocumentIcons, onChooseIcon: freeNotes.chooseDocumentIcon)
+        } else {
+            toolOptions
+            if state.tool == .text || state.selected?.kind == .text { textOptions }
+            if state.connectorEnabled || state.selected?.kind == .connector {
+                navigationRow(.connector, symbol: "point.topleft.down.to.point.bottomright.curvepath")
+            }
+            if !state.selection.isEmpty { navigationRow(.selected, symbol: "square.on.square") }
+        }
+        if liveSurface != nil {
+            Divider()
+            MacPDFStepRow(title: "이동 간격", value: $moveStep, limits: 1...20, unit: "px")
+                .accessibilityIdentifier("markup.moveStep")
+        }
+        Divider()
+        navigationRow(.palette, symbol: "slider.horizontal.3", detail: "\(Int(state.toolbarScale * 100))%")
+    }
+
+    private var paletteSettings: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            panelSlider("도구창 크기", value: $state.toolbarScale, in: 0.7...1.5, display: "\(Int(state.toolbarScale * 100))%")
+            Toggle("세로 배치", isOn: $state.verticalToolbar)
+            Toggle("위치 잠금", isOn: $state.paletteLocked)
+            Toggle("필기 팔레트 항상 열기", isOn: $state.alwaysShowPalette)
+            Toggle("상세 팔레트 분리", isOn: $state.paletteDetached)
+            DisclosureGroup("팔레트 크기") {
+                panelSlider("너비", value: Binding(get: { Double(state.paletteSize.width) }, set: { state.paletteSize.width = $0 }),
+                            in: 280...600, display: "\(Int(state.paletteSize.width)) pt")
+                panelSlider("높이", value: Binding(get: { Double(state.paletteSize.height) }, set: { state.paletteSize.height = $0 }),
+                            in: 220...650, display: "\(Int(state.paletteSize.height)) pt")
+            }
+            Button("현재 색상·두께·필압 설정 저장") { state.rememberSettings() }
+        }
+    }
+
+    private var pressureSettings: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            toolPreview
+            Toggle("필압 사용 (지원 입력 장치)", isOn: styleBinding(\.pressure, field: "pressure"))
+            panelSlider("필압 강도", value: styleBinding(\.pressureStrength, field: "pressureStrength"), in: 0...2,
+                        display: String(format: "%.1f", state.style.pressureStrength))
+                .disabled(!state.style.pressure)
+            Toggle("선 끝 둥글게", isOn: styleBinding(\.roundCap, field: "roundCap"))
+        }
+    }
+
+    private var textBorderSettings: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            MacPDFTextPreview(style: state.style).frame(maxWidth: .infinity, minHeight: 72).pdfPreviewSurface()
+            ColorPicker("색상", selection: Binding(
+                get: { Color(nsColor: state.style.textBorder?.color ?? .clear) },
+                set: {
+                    var style = state.style
+                    style.textBorder = MacPDFRGBA(NSColor($0))
+                    if style.width == 0 { style.width = 0.5 }
+                    state.setStyle(style, field: "textBorder")
+                }
+            ), supportsOpacity: true)
+            MacPDFTextBoxControls(state: state)
+        }
     }
 
     @ViewBuilder
@@ -415,10 +478,25 @@ struct MacPDFEditorView: View {
         case .view, .select, .lasso:
             EmptyView()
         case .image:
-            Button("이미지 파일 가져오기", systemImage: "folder", action: chooseImage)
+            if let object = state.selected, object.kind == .image {
+                if let data = object.imageData, let image = NSImage(data: data) {
+                    Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 116)
+                        .padding(8).pdfPreviewSurface()
+                }
+                HStack {
+                    Button("교체", systemImage: "photo.on.rectangle") { chooseImage(replacing: true) }
+                    Spacer()
+                    Button("자르기", systemImage: "crop") { modal = .crop }
+                    Spacer()
+                    Button("이미지 편집", systemImage: "pencil") { modal = .imageEditor }
+                }.frame(minHeight: 32)
+                Divider()
+            }
+            Button("이미지 파일 가져오기", systemImage: "folder", action: chooseImage).frame(minHeight: 30)
             PhotosPicker(selection: $photo, matching: .images) {
                 Label("사진 보관함에서 추가", systemImage: "photo.on.rectangle")
             }
+            Divider()
             DisclosureGroup("최근 사진") {
                 MacPDFPhotoGallery { image in state.insertImage(image) }.padding(.top, 8)
             }
@@ -432,35 +510,54 @@ struct MacPDFEditorView: View {
                     .frame(height: 23)
                 Button("네온 전체 삭제", systemImage: "eraser") { state.clearNeon() }
             }
-            HStack(spacing: 14) {
-                ColorPicker(state.tool == .text ? "문자" : "선", selection: colorBinding(\.stroke, field: "stroke"), supportsOpacity: true)
-                ColorPicker("배경", selection: colorBinding(\.fill, field: "fill"), supportsOpacity: true)
-            }
+            if state.tool == .shape { shapeChoices }
+            if state.tool != .text { colorControls }
             if [.pen, .highlighter, .neon].contains(state.tool) { inkPalette }
             if state.tool != .text {
                 panelSlider("두께", value: styleBinding(\.width, field: "width"), in: 0...48, display: String(format: "%.1f pt", state.style.width))
             }
             if [.pen, .highlighter, .neon].contains(state.tool) {
-                DisclosureGroup("필압·선 끝") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Toggle("필압 사용 (지원 입력 장치)", isOn: styleBinding(\.pressure, field: "pressure"))
-                        panelSlider("필압 강도", value: styleBinding(\.pressureStrength, field: "pressureStrength"), in: 0...2,
-                                    display: String(format: "%.1f", state.style.pressureStrength))
-                            .disabled(!state.style.pressure)
-                        Toggle("선 끝 둥글게", isOn: styleBinding(\.roundCap, field: "roundCap"))
-                    }.padding(.top, 8)
-                }
+                Divider()
+                navigationRow(.pressure, symbol: "pencil.tip", detail: state.style.roundCap ? "둥글게" : "직각")
             }
-            if state.tool == .shape {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 94))]) {
-                    ForEach(MacPDFShape.allCases) { shape in
-                        MacPDFActionButton(title: shape.title, identifier: "pdf.add.shape.\(shape.rawValue)") {
+        }
+    }
+
+    private var colorControls: some View {
+        HStack(spacing: 8) {
+            colorWell(state.tool == .text || state.selected?.kind == .text ? "문자" : "선", colorBinding(\.stroke, field: "stroke"))
+            colorWell("배경", colorBinding(\.fill, field: "fill"))
+        }
+    }
+
+    private func colorWell(_ label: String, _ binding: Binding<Color>) -> some View {
+        HStack(spacing: 6) {
+            ColorPicker(label, selection: binding, supportsOpacity: true).labelsHidden()
+            Text(label)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 9).frame(minHeight: 36)
+        .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private var shapeChoices: some View {
+        VStack(spacing: 8) {
+            HStack { Text("도형 종류"); Spacer(); Text(state.shape.title).foregroundStyle(Color.accentColor) }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 24), spacing: 6), count: 5), spacing: 6) {
+                ForEach(MacPDFShape.allCases) { shape in
+                    let selected = shape == state.shape
+                    let tint: Color = selected ? .accentColor : .primary
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 7).fill(tint.opacity(selected ? 0.15 : 0.06))
+                        if selected { RoundedRectangle(cornerRadius: 7).strokeBorder(tint, lineWidth: 1) }
+                        Path(MacPDFObjectRenderer.shapePath(shape, bounds: CGRect(x: 1, y: 2, width: 18, height: 16)))
+                            .stroke(tint, style: StrokeStyle(lineWidth: 1.45, lineJoin: .round)).frame(width: 20, height: 20)
+                            .scaleEffect(x: 1, y: -1)
+                        MacPDFActionButton(title: "", identifier: "pdf.add.shape.\(shape.rawValue)", accessibilityTitle: shape.title) {
                             state.shape = shape
                             state.addVisibleObject(.shape, shape: shape)
-                        }
-                        .frame(height: 28)
-                        .background(state.shape == shape ? Color.accentColor.opacity(0.16) : Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
-                    }
+                        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }.frame(height: 36).help(shape.title)
                 }
             }
         }
@@ -517,28 +614,35 @@ struct MacPDFEditorView: View {
 
     private var toolPreview: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .controlBackgroundColor))
+            Color.clear
             switch state.tool {
             case .eraser:
-                Circle().strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
-                    .frame(width: min(40, state.eraserSize), height: min(40, state.eraserSize))
+                Capsule().fill(Color.accentColor).frame(height: 5).padding(.horizontal, 34)
+                Circle().fill(Color(nsColor: .controlBackgroundColor))
+                    .overlay(Circle().strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
+                    .frame(width: min(66, state.eraserSize), height: min(66, state.eraserSize))
             case .shape:
                 let shape = Path(MacPDFObjectRenderer.shapePath(state.shape, bounds: CGRect(x: 0, y: 0, width: 52, height: 30)))
                 shape.fill(Color(nsColor: state.style.fill.color))
                     .overlay(shape.stroke(Color(nsColor: state.style.stroke.color), lineWidth: min(8, state.style.width)))
-                    .frame(width: 52, height: 30)
+                    .frame(width: 52, height: 30).scaleEffect(x: 1, y: -1)
             case .text:
                 MacPDFTextPreview(style: state.style)
             case .neon:
                 neonPreview
             default:
-                RoundedRectangle(cornerRadius: state.style.roundCap ? 20 : 0)
-                    .fill(Color(nsColor: state.style.stroke.color))
-                    .frame(height: min(22, max(1, state.style.width)))
-                    .padding(.horizontal, 36)
+                Canvas { context, size in
+                    let w = size.width, y = size.height / 2
+                    var path = Path()
+                    path.move(to: CGPoint(x: 28, y: y + 10))
+                    path.addCurve(to: CGPoint(x: w - 28, y: y - 8), control1: CGPoint(x: w * 0.44, y: -30), control2: CGPoint(x: w * 0.54, y: 100))
+                    context.stroke(path, with: .color(Color(nsColor: state.style.stroke.color)),
+                                   style: StrokeStyle(lineWidth: min(36, state.style.width), lineCap: state.style.roundCap ? .round : .butt))
+                }
             }
         }
-        .frame(height: 54)
+        .frame(height: 74)
+        .pdfPreviewSurface()
         .accessibilityHidden(true)
     }
 
@@ -580,32 +684,44 @@ struct MacPDFEditorView: View {
                 MacPDFFontPicker(selection: styleBinding(\.fontName, field: "fontName"))
                     .frame(height: 24)
             }
-            Stepper("글자 크기 \(Int(state.style.fontSize))", value: styleBinding(\.fontSize, field: "fontSize"), in: 6...144)
-            HStack { Toggle("굵게", isOn: styleBinding(\.bold, field: "bold")); Toggle("기울임", isOn: styleBinding(\.italic, field: "italic")) }
-            HStack { Toggle("밑줄", isOn: styleBinding(\.underline, field: "underline")); Toggle("취소선", isOn: styleBinding(\.strike, field: "strike")) }
-            Picker("정렬", selection: styleBinding(\.alignment, field: "alignment")) { Text("왼쪽").tag(0); Text("오른쪽").tag(1); Text("중앙").tag(2) }
-            MacPDFActionButton(title: "텍스트 박스 추가", identifier: "pdf.add.text") { state.addVisibleObject(.text) }
-                .frame(height: 30)
-            DisclosureGroup("텍스트 박스 테두리") {
-                VStack(alignment: .leading, spacing: 8) {
-                    ColorPicker("색상", selection: Binding(
-                        get: { Color(nsColor: state.style.textBorder?.color ?? .clear) },
-                        set: {
-                            var style = state.style
-                            style.textBorder = MacPDFRGBA(NSColor($0))
-                            if style.width == 0 { style.width = 0.5 }
-                            state.setStyle(style, field: "textBorder")
-                        }
-                    ), supportsOpacity: true)
-                    MacPDFTextBoxControls(state: state)
-                }.padding(.top, 8)
-            }
+            MacPDFStepRow(title: "글자 크기", value: Binding(get: { Int(state.style.fontSize) }, set: { styleBinding(\.fontSize, field: "fontSize").wrappedValue = Double($0) }), limits: 6...144, unit: "pt")
+            HStack(spacing: 3) {
+                textStyleButton("굵게", "bold", \.bold, "bold")
+                textStyleButton("기울임", "italic", \.italic, "italic")
+                textStyleButton("밑줄", "underline", \.underline, "underline")
+                textStyleButton("취소선", "strikethrough", \.strike, "strike")
+                Divider().frame(height: 17)
+                ForEach([0, 2, 1], id: \.self) { index in
+                    let symbol = ["text.alignleft", "text.alignright", "text.aligncenter"][index]
+                    MacPDFActionButton(title: "", symbol: symbol, identifier: "pdf.options.\(symbol)", accessibilityTitle: ["왼쪽", "오른쪽", "가운데"][index]) {
+                        styleBinding(\.alignment, field: "alignment").wrappedValue = index
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 30)
+                    .background(state.style.alignment == index ? Color.accentColor.opacity(0.2) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                }
+            }.padding(3).background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
+            colorControls
+            navigationRow(.border, symbol: "rectangle.dashed")
+            MacPDFActionButton(title: "+  텍스트 박스 추가", identifier: "pdf.add.text") { state.addVisibleObject(.text) }
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
             if state.selected?.kind == .text {
                 TextField("연결 URL", text: Binding(get: { state.selected?.link ?? "" }, set: { value in state.updateSelected { $0.link = value.isEmpty ? nil : value } }))
+                    .textFieldStyle(.plain)
+                    .padding(8).background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
                 Button("문구 편집") { if let object = state.selected { state.canvas?.beginTextEditing(object) } }
             }
         }
     }
+    private func textStyleButton(_ label: String, _ symbol: String, _ key: WritableKeyPath<MacPDFStyle, Bool>, _ field: String) -> some View {
+        let value = styleBinding(key, field: field)
+        return MacPDFActionButton(title: "", symbol: symbol, identifier: "pdf.options.\(field)", accessibilityTitle: label) {
+            value.wrappedValue.toggle()
+        }
+        .frame(maxWidth: .infinity, minHeight: 30)
+        .background(value.wrappedValue ? Color.accentColor.opacity(0.2) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+    }
+
     private var connectorOptions: some View {
         VStack(alignment: .leading, spacing: 8) {
             Canvas { context, size in
@@ -621,8 +737,8 @@ struct MacPDFEditorView: View {
                     )
                 }
             }
-            .frame(height: 48)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+            .frame(height: 74)
+            .pdfPreviewSurface()
             .accessibilityHidden(true)
             Picker("연결선", selection: connectionStyleBinding(\.connectorRoute, field: "connectorRoute")) {
                 Text("직선").tag("straight"); Text("꺾인선").tag("elbow"); Text("곡선").tag("curve")
@@ -657,24 +773,34 @@ struct MacPDFEditorView: View {
     private func anchor(_ index: Int) -> MacPDFPoint { MacPDFPoint([CGPoint(x: 0, y: 0.5), CGPoint(x: 1, y: 0.5), CGPoint(x: 0.5, y: 1), CGPoint(x: 0.5, y: 0)][index]) }
     private func anchorIndex(_ p: MacPDFPoint) -> Int { p.x == 0 ? 0 : p.x == 1 ? 1 : p.y == 1 ? 2 : 3 }
     private var selectedOptions: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("서식 변경은 선택 객체에 즉시 반영됩니다.").font(.caption)
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Button("복사") { state.copySelected() }; Button("복제") { state.duplicateSelected() }
-                Button("삭제", role: .destructive) { state.deleteSelected() }
-            }
-            HStack { Button("최상단") { state.reorderSelected(front: true) }; Button("최하단") { state.reorderSelected(front: false) } }
-            Button("90° 회전") { if state.selected?.kind == .image { state.rotateSelectedImageContent() } else { state.updateSelected { if $0.kind != .ink && $0.kind != .connector { $0.rotation += .pi / 2 } } } }
+                Button("복사", systemImage: "doc.on.doc") { state.copySelected() }
+                Spacer()
+                Button("복제", systemImage: "plus.square.on.square") { state.duplicateSelected() }
+                Spacer()
+                Button("삭제", systemImage: "trash", role: .destructive) { state.deleteSelected() }
+            }.frame(minHeight: 32)
+            Divider()
+            Button("최상단", systemImage: "square.3.layers.3d.top.filled") { state.reorderSelected(front: true) }
+            Button("최하단", systemImage: "square.3.layers.3d.bottom.filled") { state.reorderSelected(front: false) }
             if state.selected?.kind == .image {
-                HStack {
-                    Button("좌우 반전") { state.updateSelected { $0.flipped.toggle() } }
-                    Button("자르기") { modal = .crop }; Button("교체") { chooseImage(replacing: true) }
-                    Button("이미지 편집") { modal = .imageEditor }
+                Divider()
+                Button("90° 회전", systemImage: "rotate.right") { state.rotateSelectedImageContent() }
+                Button("좌우 반전", systemImage: "arrow.left.and.right") { state.updateSelected { $0.flipped.toggle() } }
+                Button("자르기", systemImage: "crop") { modal = .crop }
+                Button("교체", systemImage: "photo.on.rectangle") { chooseImage(replacing: true) }
+                Button("이미지 편집", systemImage: "pencil") { modal = .imageEditor }
+                Divider()
+                Button("원본 이미지 복원", systemImage: "arrow.uturn.backward") {
+                    state.updateSelected { if let data = $0.originalImageData { $0.imageData = data }; $0.rotation = 0; $0.flipped = false }
                 }
-                Button("원본 이미지 복원") { state.updateSelected { if let data = $0.originalImageData { $0.imageData = data }; $0.rotation = 0; $0.flipped = false } }
-                Button("원본 크기") { state.resetSelectedImageSize() }
+                Button("원본 크기", systemImage: "arrow.up.left.and.arrow.down.right") { state.resetSelectedImageSize() }
+            } else if state.selected?.kind != .ink && state.selected?.kind != .connector {
+                Button("90° 회전", systemImage: "rotate.right") { state.updateSelected { $0.rotation += .pi / 2 } }
             }
         }
+        .buttonStyle(.plain)
     }
     private var footer: some View {
         HStack {
@@ -756,7 +882,7 @@ private final class MacPDFOptionsSizing: ObservableObject {
 
     func measure(_ value: CGFloat) {
         guard value.isFinite, value > 0 else { return }
-        pendingHeight = min(360, max(1, value.rounded(.up)))
+        pendingHeight = max(1, value.rounded(.up))
         guard !updateScheduled else { return }
         updateScheduled = true
         DispatchQueue.main.async { [weak self] in
@@ -790,11 +916,19 @@ struct MacPDFCompactOptions<Content: View>: View {
 struct MacPDFToolOptionsHeader: View {
     let title: String
     let symbol: String
+    var onBack: (() -> Void)? = nil
     let onClose: (() -> Void)?
 
     var body: some View {
         HStack {
-            Label(title, systemImage: symbol).font(.headline)
+            if let onBack {
+                MacPDFActionButton(title: "", symbol: "chevron.left", identifier: "pdf.options.back", accessibilityTitle: "이전 설정", action: onBack)
+                    .frame(width: 24, height: 26)
+            } else {
+                Image(systemName: symbol).foregroundStyle(Color.accentColor).frame(width: 22)
+            }
+            Text(title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+            Spacer(minLength: 0)
             if let onClose {
                 Spacer(minLength: 4)
                 MacPDFActionButton(title: "", symbol: "xmark", identifier: "pdf.toolOptions.close",
@@ -802,7 +936,29 @@ struct MacPDFToolOptionsHeader: View {
                     .frame(width: 22, height: 22)
             }
         }
-        Divider()
+        .frame(height: 30)
+    }
+}
+
+private struct MacPDFStepRow: View {
+    let title: String
+    @Binding var value: Int
+    let limits: ClosedRange<Int>
+    let unit: String
+
+    var body: some View {
+        HStack {
+            Text(title)
+            Spacer()
+            HStack(spacing: 2) {
+                Button { value -= 1 } label: { Image(systemName: "minus").frame(width: 28, height: 28) }
+                    .disabled(value <= limits.lowerBound).accessibilityLabel(title + " 줄이기")
+                Text("\(value) \(unit)").monospacedDigit().frame(minWidth: 48)
+                Button { value += 1 } label: { Image(systemName: "plus").frame(width: 28, height: 28) }
+                    .disabled(value >= limits.upperBound).accessibilityLabel(title + " 늘리기")
+            }
+            .buttonStyle(.plain).background(.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 8))
+        }
     }
 }
 
@@ -816,9 +972,9 @@ struct MacPDFOptionSlider: View {
         HStack(spacing: 8) {
             Text(title).fixedSize()
             Slider(value: value, in: range).accessibilityLabel(title)
-            Text(display).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+            Text(display).monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 50, alignment: .trailing).fixedSize()
         }
-        .font(.caption)
+        .font(.system(size: 12)).frame(minHeight: 30)
     }
 }
 

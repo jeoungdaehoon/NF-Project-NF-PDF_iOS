@@ -163,6 +163,9 @@ struct MacPDFObject: Codable, Identifiable, Equatable {
     // Offset from the attached endpoints' midpoint. Optional for old archives;
     // copied/moved endpoint pairs retain the same relative bend automatically.
     var connectorOffset: MacPDFPoint?
+    enum MarkupLayer: String, Codable { case front, back }
+    // Unassigned objects remain editable but aren't overlaid on the document.
+    var markupLayer: MarkupLayer?
     var isTransient = false
     var neonType: MacPDFNeonType?
 }
@@ -202,6 +205,7 @@ final class MacPDFEditorState: ObservableObject {
     @Published var verticalToolbar = false
     @Published var toolbarOffset = CGSize.zero
     @Published var toolbarScale: Double = 1
+    @Published var toolbarLengths = CGSize.zero
     @Published var paletteLocked = false
     @Published var alwaysShowPalette = false
     @Published var paletteDetached = false
@@ -304,6 +308,8 @@ final class MacPDFEditorState: ObservableObject {
         pageControlPosition = UserDefaults.standard.string(forKey: "nf.mac.pdf.pageControlPosition") ?? "bottom"
         verticalToolbar = UserDefaults.standard.bool(forKey: "nf.mac.pdf.verticalToolbar")
         toolbarScale = max(0.7, min(1.5, UserDefaults.standard.double(forKey: "nf.mac.pdf.toolbarScale").nonzero(default: 1)))
+        toolbarLengths = CGSize(width: UserDefaults.standard.double(forKey: "nf.mac.pdf.toolbarWidth"),
+                                height: UserDefaults.standard.double(forKey: "nf.mac.pdf.toolbarHeight"))
         toolbarOffset = CGSize(width: UserDefaults.standard.double(forKey: "nf.mac.pdf.toolbarX"), height: UserDefaults.standard.double(forKey: "nf.mac.pdf.toolbarY"))
     }
 
@@ -438,7 +444,7 @@ final class MacPDFEditorState: ObservableObject {
     func duplicateSelected() {
         let selectedObjects = objects.filter { selection.contains($0.id) && !$0.isTransient }
         var copies = selectedObjects.map { object -> MacPDFObject in
-            var copy = object; copy.id = UUID(); copy.bounds = copy.bounds.offsetBy(dx: 18, dy: -18)
+            var copy = object; copy.id = UUID(); copy.markupLayer = nil; copy.bounds = copy.bounds.offsetBy(dx: 18, dy: -18)
             copy.points = copy.points.map { MacPDFPoint($0.cgPoint.applying(CGAffineTransform(translationX: 18, y: -18)), pressure: $0.pressure) }
             return copy
         }
@@ -446,6 +452,15 @@ final class MacPDFEditorState: ObservableObject {
         for i in copies.indices { copies[i].sourceID = copies[i].sourceID.flatMap { mapping[$0] ?? $0 }; copies[i].targetID = copies[i].targetID.flatMap { mapping[$0] ?? $0 } }
         change { objects.append(contentsOf: copies); selection = Set(copies.map(\.id)) }
     }
+    func selectionUses(_ layer: MacPDFObject.MarkupLayer) -> Bool {
+        !selection.isEmpty && objects.lazy.filter { self.selection.contains($0.id) }.allSatisfy { $0.markupLayer == layer }
+    }
+
+    func toggleMarkupLayer(_ layer: MacPDFObject.MarkupLayer) {
+        let value = selectionUses(layer) ? nil : layer
+        updateSelected { $0.markupLayer = value }
+    }
+
     func reorderSelected(front: Bool) {
         change { let picked = objects.filter { selection.contains($0.id) }; objects.removeAll { selection.contains($0.id) }; objects = front ? objects + picked : picked + objects }
     }
@@ -458,7 +473,7 @@ final class MacPDFEditorState: ObservableObject {
         if let data = NSPasteboard.general.data(forType: .init("com.nf.pdf.objects")), var copies = try? JSONDecoder().decode([MacPDFObject].self, from: data) {
             let mapping = Dictionary(uniqueKeysWithValues: copies.map { ($0.id, UUID()) })
             for i in copies.indices {
-                copies[i].id = mapping[copies[i].id]!; copies[i].page = currentPage; copies[i].bounds = copies[i].bounds.offsetBy(dx: 18, dy: -18)
+                copies[i].id = mapping[copies[i].id]!; copies[i].markupLayer = nil; copies[i].page = currentPage; copies[i].bounds = copies[i].bounds.offsetBy(dx: 18, dy: -18)
                 copies[i].points = copies[i].points.map { MacPDFPoint(CGPoint(x: $0.x + 18, y: $0.y - 18), pressure: $0.pressure) }
                 func destination(_ id: UUID) -> UUID? { mapping[id] ?? (objects.contains { $0.id == id && $0.page == currentPage } ? id : nil) }
                 copies[i].sourceID = copies[i].sourceID.flatMap(destination); copies[i].targetID = copies[i].targetID.flatMap(destination)
@@ -622,6 +637,8 @@ final class MacPDFEditorState: ObservableObject {
         UserDefaults.standard.set(pageControlPosition, forKey: "nf.mac.pdf.pageControlPosition")
         UserDefaults.standard.set(verticalToolbar, forKey: "nf.mac.pdf.verticalToolbar")
         UserDefaults.standard.set(toolbarScale, forKey: "nf.mac.pdf.toolbarScale")
+        UserDefaults.standard.set(toolbarLengths.width, forKey: "nf.mac.pdf.toolbarWidth")
+        UserDefaults.standard.set(toolbarLengths.height, forKey: "nf.mac.pdf.toolbarHeight")
         UserDefaults.standard.set(toolbarOffset.width, forKey: "nf.mac.pdf.toolbarX")
         UserDefaults.standard.set(toolbarOffset.height, forKey: "nf.mac.pdf.toolbarY")
     }
@@ -662,7 +679,7 @@ final class MacPDFEditorState: ObservableObject {
         optionsTool = [.shape, .text, .image, .connector].contains(next) || alwaysShowPalette ? next : nil
         canvas?.refreshAnnotations()
     }
-    func resetSettings() { style = MacPDFStyle(); connectionStyle = .connectorDefault; neonType = .line; eraserSize = 24; toolbarOffset = .zero; toolbarScale = 1; verticalToolbar = false; paletteLocked = false; alwaysShowPalette = false; paletteDetached = false; paletteOffset = .zero; paletteSize = CGSize(width: 350, height: 450); pageControlPosition = "bottom"; paletteOptions = [:]; toolOptions = [:]; optionsTool = nil; editingPaletteIndex = nil; menuVisible = false; palette = [.init(.black), .init(.systemBlue), .init(.systemRed), .init(.systemOrange), .init(.systemGreen)]; rememberSettings() }
+    func resetSettings() { style = MacPDFStyle(); connectionStyle = .connectorDefault; neonType = .line; eraserSize = 24; toolbarOffset = .zero; toolbarLengths = .zero; toolbarScale = 1; verticalToolbar = false; paletteLocked = false; alwaysShowPalette = false; paletteDetached = false; paletteOffset = .zero; paletteSize = CGSize(width: 350, height: 450); pageControlPosition = "bottom"; paletteOptions = [:]; toolOptions = [:]; optionsTool = nil; editingPaletteIndex = nil; menuVisible = false; palette = [.init(.black), .init(.systemBlue), .init(.systemRed), .init(.systemOrange), .init(.systemGreen)]; rememberSettings() }
 
     func basePDFData() -> Data? {
         var removed: [(PDFPage, PDFAnnotation)] = []
