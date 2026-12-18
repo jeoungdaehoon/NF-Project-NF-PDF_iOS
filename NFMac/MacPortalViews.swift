@@ -985,6 +985,8 @@ struct MacPortalToolbar: View {
                         .frame(width: 20, height: 20)
                         .offset(y: -2)
                 }
+                .frame(height: 32)
+                .contentShape(Rectangle())
                 .help(sidebarHidden ? "전체 메뉴 열기" : "전체 메뉴 닫기")
                 .onHover { model.setToolbarSidebarHover($0) }
                 Rectangle()

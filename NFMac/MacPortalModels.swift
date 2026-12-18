@@ -411,6 +411,9 @@ final class MacPortalBrowserModel: ObservableObject {
     }
 
     func setWebSidebarHover(_ hovering: Bool, width: CGFloat? = nil) {
+        // Only the toolbar can open a preview. WebKit may deliver a queued
+        // pointerover after a menu selection or after the panel has closed.
+        guard sidebarHidden, isSidebarHoverVisible else { return }
         if let width, width.isFinite, width > 0 {
             sidebarHoverWidth = min(max(width, 180), 420)
         }
@@ -456,17 +459,32 @@ final class MacPortalBrowserModel: ObservableObject {
             return
         }
 
+        guard isSidebarHoverVisible else { return }
         sidebarHoverCloseTask = Task { @MainActor [weak self] in
-            // Allow the pointer to cross from the native toolbar into WebKit.
-            try? await Task.sleep(for: .milliseconds(420))
-            guard !Task.isCancelled,
-                  let self,
-                  self.sidebarHidden,
-                  !self.isToolbarSidebarHovered,
-                  !self.isWebSidebarHovered else { return }
-            self.isSidebarHoverVisible = false
-            self.applySidebarPreviewVisibility(false)
+            // The pointer can arrive before WebKit installs the sliding panel.
+            // Recheck only while both hover signals are absent, so the pane
+            // still closes on exit even if WebKit never sends a pointerout.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(420))
+                guard !Task.isCancelled, let self, self.sidebarHidden,
+                      self.isSidebarHoverVisible, !self.isToolbarSidebarHovered,
+                      !self.isWebSidebarHovered else { return }
+                if self.pointerIsOverSidebarPreview { continue }
+                self.isSidebarHoverVisible = false
+                self.applySidebarPreviewVisibility(false)
+                return
+            }
         }
+    }
+
+    private var pointerIsOverSidebarPreview: Bool {
+        guard let webView, let window = webView.window, !webView.isHiddenOrHasHiddenAncestor else { return false }
+        let point = webView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        // AppKit's visibleRect can extend into the neighbouring split pane.
+        // Convert the CSS width to points and clip it to this view.
+        var preview = webView.bounds
+        preview.size.width = min(preview.width, sidebarHoverWidth * webView.pageZoom)
+        return preview.intersection(webView.visibleRect).contains(point)
     }
 
     private func applySidebarPreviewVisibility(_ visible: Bool) {
