@@ -315,7 +315,10 @@ private struct PortalMarkdownWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = !document.isHTML || interactiveDocument != nil
-        if document.isHTML { configuration.websiteDataStore = .nonPersistent() }
+        if document.isHTML {
+            configuration.websiteDataStore = .nonPersistent()
+            PortalInteractiveHTML.installControls(in: configuration)
+        }
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator

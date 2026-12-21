@@ -133,6 +133,17 @@ final class PortalChartWebSession: ObservableObject {
 }
 
 enum PortalInteractiveHTML {
+    // Keep page JavaScript disabled in static mode. Only our bundled UI runs
+    // in the isolated client world, with no attachment data in the source.
+    @MainActor
+    static func installControls(in configuration: WKWebViewConfiguration) {
+        guard let url = Bundle.main.url(forResource: "PortalHTMLControls", withExtension: "js"),
+              let source = try? String(contentsOf: url, encoding: .utf8) else { return }
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
+        ))
+    }
+
     static func isolatedDocument(data: Data, encoding: String) -> String? {
         let ianaEncoding = CFStringConvertIANACharSetNameToEncoding(encoding as CFString)
         guard ianaEncoding != kCFStringEncodingInvalidId,

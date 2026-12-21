@@ -318,6 +318,7 @@ struct MacHTMLPreviewView: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
+        PortalInteractiveHTML.installControls(in: configuration)
         let interactiveDocument = interactiveHTML
             ? PortalInteractiveHTML.isolatedDocument(data: data, encoding: documentEncoding) : nil
         configuration.defaultWebpagePreferences.allowsContentJavaScript = interactiveDocument != nil
