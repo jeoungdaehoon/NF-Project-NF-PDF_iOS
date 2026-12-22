@@ -19,11 +19,12 @@ struct PortalMeetingRecordingSettingsTests {
     @Test func providerSnapshot() throws {
         for speech in ["device", "gemini", "openai"] {
             let input: [String: Any] = ["maxMinutes": 120, "segmentMinutes": 1, "transcriptionMode": "during",
-                                        "transcriptionProvider": speech, "minutesProvider": "openai"]
+                                        "transcriptionProvider": speech, "minutesProvider": "openai", "minutesGptMode": "deep"]
             let parsed = try PortalMeetingRecordingSettings.parse(input)
             #expect(parsed.during == (speech == "device"))
             #expect(parsed.transcriptionProvider == speech)
             #expect(parsed.minutesProvider == "openai")
+            #expect(parsed.minutesGptMode == "deep")
             let roundTrip = try JSONDecoder().decode(PortalMeetingRecordingSettings.self, from: JSONEncoder().encode(parsed))
             #expect(parsed == roundTrip)
         }
@@ -31,6 +32,7 @@ struct PortalMeetingRecordingSettingsTests {
     @Test func rejectsOutOfRangeAndFractionalValues() {
         for value: [String: Any] in [
             ["maxMinutes": 10, "transcriptionMode": "after", "segmentMinutes": 1, "minutesProvider": "unknown"],
+            ["maxMinutes": 10, "transcriptionMode": "after", "segmentMinutes": 1, "minutesGptMode": "bad"],
             ["maxMinutes": 9, "transcriptionMode": "after", "segmentMinutes": 1],
             ["maxMinutes": 130, "transcriptionMode": "after", "segmentMinutes": 1],
             ["maxMinutes": 10.5, "transcriptionMode": "after", "segmentMinutes": 1],
