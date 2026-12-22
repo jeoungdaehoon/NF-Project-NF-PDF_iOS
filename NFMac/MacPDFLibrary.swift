@@ -175,22 +175,21 @@ final class MacPDFLocalStorageRepository {
         return localDocument(from: metadata)!
     }
 
+    static func htmlID(_ sourceURL: URL) -> String {
+        var source = URLComponents(url: sourceURL, resolvingAgainstBaseURL: false)
+        source?.fragment = nil
+        if MacPortalConfig.isPortalURL(sourceURL), sourceURL.path.hasPrefix("/api/artifacts/files/") {
+            source?.query = nil
+        }
+        return "html-" + SHA256.hash(data: Data((source?.string ?? sourceURL.absoluteString).utf8))
+            .map { String(format: "%02x", $0) }.joined()
+    }
+
     @discardableResult
     func addHTML(data: Data, fileName: String, sourceURL: URL? = nil, encodingName: String? = nil) throws -> MacLocalPDFDocument {
         guard !data.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
         try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-        let identifier: String
-        if let sourceURL {
-            var source = URLComponents(url: sourceURL, resolvingAgainstBaseURL: false)
-            source?.fragment = nil
-            if MacPortalConfig.isPortalURL(sourceURL), sourceURL.path.hasPrefix("/api/artifacts/files/") {
-                source?.query = nil
-            }
-            identifier = "html-" + SHA256.hash(data: Data((source?.string ?? sourceURL.absoluteString).utf8))
-                .map { String(format: "%02x", $0) }.joined()
-        } else {
-            identifier = UUID().uuidString.lowercased()
-        }
+        let identifier = sourceURL.map(Self.htmlID) ?? UUID().uuidString.lowercased()
         let existing = metadata(for: identifier)
         let now = Date()
         let metadata = Metadata(
@@ -390,6 +389,47 @@ private enum MacPDFLibrarySection: String, CaseIterable, Identifiable {
     }
 }
 
+private struct MacMeetingAttachment: Decodable, Identifiable {
+    let id: String
+    let title: String
+
+    var source: URL? {
+        guard title.hasPrefix("회의록_"), title.hasSuffix(".html"),
+              id.range(of: #"^[a-zA-Z0-9_-]{1,120}$"#, options: .regularExpression) != nil else { return nil }
+        return URL(string: MacPortalConfig.origin + "/api/artifacts/files/" + id)
+    }
+
+    private struct Page: Decodable {
+        let documents: [MacMeetingAttachment]
+        let next: String?
+    }
+
+    @MainActor static func load() async throws -> [Self] {
+        let endpoint = URL(string: MacPortalConfig.origin + "/api/artifacts/documents?kind=meeting")!
+        guard let cookie = await MacPDFGoogleDrive.cookieHeader(for: endpoint) else { return [] }
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        let session = URLSession(configuration: config, delegate: MacNumbersChartFile.NoRedirects(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        var rows: [Self] = []
+        var cursor: String?
+        var seen = Set<String>()
+        repeat {
+            try Task.checkCancellation()
+            let url = cursor.map { endpoint.appending(queryItems: [URLQueryItem(name: "after", value: $0)]) } ?? endpoint
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+            let (data, response) = try await session.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+            let page = try JSONDecoder().decode(Page.self, from: data)
+            rows.append(contentsOf: page.documents.filter { $0.source != nil })
+            cursor = page.next
+        } while cursor.map({ seen.insert($0).inserted }) == true
+        guard await MacPDFGoogleDrive.cookieHeader(for: endpoint) == cookie else { return [] }
+        return rows.sorted { $0.title > $1.title }
+    }
+}
+
 struct MacPDFLibraryView: View {
     @Environment(\.dismiss) private var dismiss
     var repository = MacPDFLocalStorageRepository()
@@ -398,6 +438,8 @@ struct MacPDFLibraryView: View {
     var onSelectDocument: ((MacLocalPDFDocument) -> Void)?
     var onSelectAttachment: (MacPDFRemoteRequest) -> Void
     @State private var charts: [MacNumbersChartFile.LibraryItem] = []
+    @State private var meetingFiles: [MacMeetingAttachment] = []
+    @State private var meetingLoadFailed = false
     @State private var chartLoadFailed = false
     @State private var chartRevision = 0
     @State private var section: MacPDFLibrarySection = .all
@@ -493,7 +535,10 @@ struct MacPDFLibraryView: View {
             if chartLoadFailed && section == .all {
                 Text("차트 목록을 불러오지 못했습니다.").font(.caption).foregroundStyle(.secondary)
             }
-            if visibleDocuments.isEmpty && visibleCharts.isEmpty {
+            if meetingLoadFailed && section == .all {
+                Text("회의록 목록을 불러오지 못했습니다.").font(.caption).foregroundStyle(.secondary)
+            }
+            if visibleDocuments.isEmpty && visibleCharts.isEmpty && visibleMeetingFiles.isEmpty {
                 ContentUnavailableView(
                     section == .trash ? "휴지통이 비어 있습니다" : "표시할 파일이 없습니다",
                     systemImage: section == .trash ? "trash" : "doc.richtext",
@@ -502,8 +547,22 @@ struct MacPDFLibraryView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
+                    ForEach(visibleMeetingFiles) { file in
+                        Button { openAttachment(file.source) } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "doc.text").frame(width: 36, height: 48)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(file.title).font(.system(size: 14, weight: .semibold)).lineLimit(2)
+                                    Text("주간보고 · HTML").font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                            }.contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("meeting.library.open." + file.id)
+                    }
                     ForEach(visibleCharts) { chart in
-                        Button { openChart(chart) } label: {
+                        Button { openAttachment(chart.source) } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: "tablecells").frame(width: 36, height: 48)
                                 VStack(alignment: .leading, spacing: 4) {
@@ -524,6 +583,16 @@ struct MacPDFLibraryView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: MacNumbersChartFile.libraryChanged)) { _ in chartRevision += 1 }
+        .task {
+            do {
+                let files = try await MacMeetingAttachment.load()
+                guard !Task.isCancelled else { return }
+                meetingFiles = files
+                meetingLoadFailed = false
+            } catch {
+                if !Task.isCancelled { meetingFiles = []; meetingLoadFailed = true }
+            }
+        }
         .task(id: chartRevision) {
             do {
                 let items = try await MacNumbersChartFile.libraryItems()
@@ -588,8 +657,18 @@ struct MacPDFLibraryView: View {
         return charts.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
     }
 
-    private func openChart(_ chart: MacNumbersChartFile.LibraryItem) {
-        guard let source = chart.source else { return }
+    private var visibleMeetingFiles: [MacMeetingAttachment] {
+        guard section == .all, folderID == "all" || folderID == "root" else { return [] }
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let localIDs = Set(documents.filter { $0.isHTML && !$0.isDeleted }.map { $0.id })
+        return meetingFiles.filter { item in
+            guard let source = item.source, !localIDs.contains(MacPDFLocalStorageRepository.htmlID(source)) else { return false }
+            return query.isEmpty || item.title.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    private func openAttachment(_ source: URL?) {
+        guard let source else { return }
         Task {
             guard let cookie = await MacPDFGoogleDrive.cookieHeader(for: source) else {
                 errorMessage = "포털에 로그인한 뒤 다시 시도해 주세요."
