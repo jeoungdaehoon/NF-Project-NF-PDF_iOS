@@ -148,7 +148,7 @@ final class PortalMeeting: NSObject, AVAudioRecorderDelegate {
         setup = ["speechPreparation": ["DOWNLOADABLE", "DOWNLOADING"].contains(speechState), "summarySetup": summary.reason,
                  "processingGuidance": "iOS에서는 녹음 종료 후 전사·Drive 저장이 끝날 때까지 화면을 유지해 주세요. 앱이 중단되면 저장된 구간부터 이어갈 수 있습니다."]
 #endif
-        return ["recording": true, "recordingSettingsVersion": 1, "audioQualityVersion": 2, "incrementalTranscription": true, "playback": true, "inlinePlayback": true, "verifiedDrive": true, "sharing": true,
+        return ["recording": true, "recordingSettingsVersion": 1, "audioQualityVersion": 2, "meetingPcm": true, "incrementalTranscription": true, "playback": true, "inlinePlayback": true, "verifiedDrive": true, "recheckDrive": true, "sharing": true,
                 "captureProfiles": ["room", "raw"], "availableBytes": (try? PortalMeetingAudioQuality.availableBytes(at: directory)) ?? 0,
                 "transcription": transcription, "summarization": summarization, "transcriptionState": speechState, "summarizationState": summaryState,
                 "reason": !transcription ? "기본 한국어 온디바이스 전사 지원·모델 준비 상태를 확인해 주세요." : !summarization ? (setup["summarySetup"] as? String ?? "음성 전사는 사용 가능합니다. 이 기기에서는 기본 한국어 요약이 준비되지 않았습니다.") : ""].merging(setup) { _, new in new }
@@ -496,40 +496,52 @@ final class PortalMeeting: NSObject, AVAudioRecorderDelegate {
         }
         return digest.finalize().map { String(format: "%02x", $0) }.joined()
     }
-    private func portalRequest(_ path: String, row: Record, webView: WKWebView) async throws -> URLRequest {
+    private func portalRequest(_ path: String, row: Record, webView: WKWebView, verify: Bool = false) async throws -> URLRequest {
         guard let origin = webView.url, origin.scheme == "https", isPortalURL(origin),
               var url = URLComponents(url: origin, resolvingAgainstBaseURL: false), let host = url.host else { throw failure("NF 연결을 확인해 주세요.") }
         url.path = path; url.fragment = nil
         url.queryItems = [URLQueryItem(name: "reportId", value: row.reportId)] + (path.hasSuffix("/audio") ? [URLQueryItem(name: "id", value: row.id)] : [])
+        if verify {
+            url.queryItems?.append(contentsOf: [URLQueryItem(name: "id", value: row.id), URLQueryItem(name: "verify", value: "1")])
+        }
         guard let target = url.url else { throw failure("Drive 연결을 확인해 주세요.") }
         let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies().filter {
             let domain = $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
             return (host == domain || ($0.domain.hasPrefix(".") && host.hasSuffix("." + domain))) && path.hasPrefix($0.path)
         }
         var request = URLRequest(url: target, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
+        if verify { request.httpMethod = "PUT" }
         request.httpShouldHandleCookies = false
         for (key, value) in HTTPCookie.requestHeaderFields(with: cookies) { request.setValue(value, forHTTPHeaderField: key) }
         return request
     }
-    private func verifyAndClean(_ row: Record, webView: WKWebView) async throws {
+    private func verifyDrive(_ row: Record, webView: WKWebView, clean: Bool) async throws -> Bool {
         guard row.complete, row.interrupted != true else { throw failure("녹음 원본을 확인해 주세요.") }
         let local = try path(row.id, "m4a")
-        guard FileManager.default.fileExists(atPath: local.path) else { return }
+        guard FileManager.default.fileExists(atPath: local.path) else { return false }
         let hash = try await Task.detached(priority: .utility) { try Self.digest(local) }.value
-        let request = try await portalRequest("/api/meetings", row: row, webView: webView)
+        // Never discard the device copy based only on a cached completion flag.
+        let request = try await portalRequest("/api/meetings", row: row, webView: webView, verify: true)
         let (data, response) = try await URLSession.shared.data(for: request, delegate: MeetingNoRedirect())
         guard (response as? HTTPURLResponse)?.statusCode == 200,
               let body = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              body["userId"] as? String == row.userId,
-              let rows = body["recordings"] as? [[String: Any]],
-              rows.contains(where: { $0["id"] as? String == row.id && $0["uploaderId"] as? String == row.userId && $0["ready"] as? Bool == true && $0["size"] as? Int == row.size && $0["md5Checksum"] as? String == hash }) else { throw failure("Drive 원본 일치가 확인되지 않아 단말 음성을 유지했습니다.") }
+              let saved = body["recording"] as? [String: Any],
+              saved["id"] as? String == row.id, saved["reportId"] as? String == row.reportId,
+              saved["uploaderId"] as? String == row.userId else { throw failure("녹음 계정을 확인해 주세요.") }
+        if body["verified"] as? Bool == false && !clean { return false }
+        guard body["verified"] as? Bool == true, saved["ready"] as? Bool == true,
+              saved["size"] as? Int == row.size, saved["md5Checksum"] as? String == hash else {
+            throw failure("Drive 원본 일치가 확인되지 않아 단말 음성을 유지했습니다.")
+        }
         guard current?.id != row.id, !aiBusy else { throw failure("전사가 끝난 뒤 단말 사본을 정리할 수 있습니다.") }
         var verified = row
         verified.driveReady = true; verified.md5Checksum = hash
         try save(verified)
+        guard clean else { return true }
         let segments = try path(row.id, "segments")
         if FileManager.default.fileExists(atPath: segments.path) { try FileManager.default.removeItem(at: segments) }
         try FileManager.default.removeItem(at: local)
+        return true
     }
     private func remoteAudio(_ row: Record, webView: WKWebView) async throws -> URL {
         guard let expected = row.md5Checksum, row.driveReady == true else { throw failure("검증된 Drive 원본이 없습니다.") }
@@ -643,10 +655,9 @@ final class PortalMeeting: NSObject, AVAudioRecorderDelegate {
                     let file = try path(id, "m4a")
                     let digest = try await Task.detached(priority: .utility) { try Self.digest(file) }.value
                     output["result"] = ["md5": digest]
-                case "verifyDrive":
+                case "verifyDrive", "recheckDrive":
                     await incrementalTask?.value
-                    try await verifyAndClean(row, webView: webView)
-                    output["result"] = true
+                    output["result"] = try await verifyDrive(row, webView: webView, clean: operation == "verifyDrive")
                 case "share":
                     guard row.complete, current == nil else { throw failure("녹음 종료 후 공유해 주세요.") }
                     try await presentShare(row, webView: webView)
@@ -698,6 +709,22 @@ final class PortalMeeting: NSObject, AVAudioRecorderDelegate {
                         throw error
                     }
                 case "stop": guard current?.id == id else { throw failure("진행 중인 녹음이 아닙니다.") }; output["result"] = try object(finish())
+                case "readMinute":
+                    guard row.complete, input["consent"] as? Bool == true, let minute = input["minute"] as? Int, (0...120).contains(minute) else { throw failure("음성 전사 구간을 확인해 주세요.") }
+                    let original = try path(id, "m4a")
+                    let part = try await Task.detached(priority: .utility) {
+                        let source = try AVAudioFile(forReading: original)
+                        let more = Double(source.length) > Double(minute + 1) * 60 * source.processingFormat.sampleRate
+                        let tmp = try PortalMeetingAudioQuality.transcriptionCopy(original, minute: minute, enhance: false)
+                        defer { try? FileManager.default.removeItem(at: tmp) }
+                        let file = try AVAudioFile(forReading: tmp, commonFormat: .pcmFormatInt16, interleaved: true)
+                        guard file.length > 0, file.length <= 16000 * 61,
+                              let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)) else { throw NSError(domain: "NFMeeting", code: 1) }
+                        try file.read(into: buffer)
+                        guard let bytes = buffer.int16ChannelData?[0], buffer.frameLength == file.length else { throw NSError(domain: "NFMeeting", code: 1) }
+                        return (Data(bytes: bytes, count: Int(buffer.frameLength) * 2).base64EncodedString(), more)
+                    }.value
+                    output["result"] = ["base64": part.0, "more": part.1]
                 case "read":
                     guard row.complete, let offset = input["offset"] as? Int, let length = input["length"] as? Int, length > 0, length <= 1048576, offset >= 0, offset + length <= row.size else { throw failure("전송 범위가 올바르지 않습니다.") }
                     let file = try FileHandle(forReadingFrom: path(id, "m4a")); defer { try? file.close() }; try file.seek(toOffset: UInt64(offset))
