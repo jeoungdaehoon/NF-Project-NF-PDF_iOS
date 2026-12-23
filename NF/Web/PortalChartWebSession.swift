@@ -4,6 +4,8 @@ import Foundation
 import WebKit
 #if os(macOS)
 import AppKit
+#else
+import UIKit
 #endif
 
 /// Own the chart editor across attachment viewer layout and fullscreen changes.
@@ -21,8 +23,12 @@ final class PortalChartWebSession: ObservableObject {
         configuration.websiteDataStore = .default()
         if url.path.hasPrefix("/markdown/files/") {
             configuration.userContentController.addScriptMessageHandler(
+                PortalMeetingFileDelivery(viewer: url), contentWorld: .page, name: "NFMeetingFile"
+            )
+            configuration.userContentController.addScriptMessageHandler(
                 PortalMarkdownFileDelivery(viewerURL: url), contentWorld: .page, name: "NFMarkdownFile"
             )
+            configuration.mediaTypesRequiringUserActionForPlayback = []
         }
         let view = WKWebView(frame: .zero, configuration: configuration)
         #if os(macOS)
@@ -235,3 +241,107 @@ final class PortalMarkdownFileDelivery: NSObject, WKScriptMessageHandlerWithRepl
     }
 }
 #endif
+
+// A separate bridge keeps the 8 MB limit for ordinary attachment messages.
+// Only the trusted viewer can stage HTML. The page never supplies a path.
+@MainActor
+final class PortalMeetingFileDelivery: NSObject, WKScriptMessageHandlerWithReply {
+    private let viewer: URL
+    private var pending: Pending?
+    #if os(macOS)
+    private var picker: NSSharingServicePicker?
+    #endif
+
+    private final class Pending {
+        let id: String
+        let file: URL
+        let total: Int
+        let handle: FileHandle
+        var offset = 0
+        var handedOff = false
+
+        init(id: String, name: String, total: Int) throws {
+            let manager = FileManager.default
+            let root = manager.temporaryDirectory.appendingPathComponent("nf-meeting-share", isDirectory: true)
+            let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+            for item in (try? manager.contentsOfDirectory(at: root, includingPropertiesForKeys: [.creationDateKey])) ?? [] {
+                if let created = try? item.resourceValues(forKeys: [.creationDateKey]).creationDate,
+                   Date().timeIntervalSince(created) > 86_400 { try? manager.removeItem(at: item) }
+            }
+            self.id = id
+            self.total = total
+            self.file = folder.appendingPathComponent(name)
+            do {
+                try Data().write(to: file, options: .withoutOverwriting)
+                handle = try FileHandle(forWritingTo: file)
+            } catch {
+                try? manager.removeItem(at: folder)
+                throw error
+            }
+        }
+
+        deinit {
+            try? handle.close()
+            if !handedOff { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        }
+    }
+
+    init(viewer: URL) { self.viewer = viewer }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        guard message.name == "NFMeetingFile", message.frameInfo.isMainFrame,
+              let web = message.webView, let current = web.url, current.scheme == "https",
+              current.host == viewer.host, (current.port ?? 443) == (viewer.port ?? 443),
+              current.path == viewer.path, current.path.hasPrefix("/markdown/files/"),
+              message.frameInfo.securityOrigin.protocol == "https", message.frameInfo.securityOrigin.host == viewer.host,
+              let body = message.body as? [String: Any], let id = body["transfer"] as? String, UUID(uuidString: id) != nil,
+              let action = body["action"] as? String else {
+            replyHandler(nil, "회의록 공유 화면을 확인해 주세요."); return
+        }
+        do {
+            switch action {
+            case "cancel":
+                if pending?.id == id { pending = nil }
+                replyHandler(["saved": true], nil)
+            case "append":
+                guard let offset = body["offset"] as? Int, let total = body["size"] as? Int, (1...402_653_184).contains(total),
+                      let name = body["name"] as? String, name.hasSuffix(".html"), name.utf8.count <= 250,
+                      !name.contains("/"), !name.contains("\\"), !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+                      let base64 = body["base64"] as? String, base64.utf8.count <= 262_144,
+                      let bytes = Data(base64Encoded: base64), !bytes.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+                if offset == 0 { pending = try Pending(id: id, name: name, total: total) }
+                guard let part = pending, part.id == id, part.total == total, part.file.lastPathComponent == name,
+                      part.offset == offset, bytes.count <= total - offset else { throw CocoaError(.fileReadCorruptFile) }
+                try part.handle.write(contentsOf: bytes)
+                part.offset += bytes.count
+                replyHandler(["saved": true], nil)
+            case "share":
+                guard let part = pending, part.id == id, part.offset == part.total, web.window != nil else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                try part.handle.close()
+                pending = nil
+                #if os(macOS)
+                part.handedOff = true
+                let picker = NSSharingServicePicker(items: [part.file])
+                self.picker = picker
+                picker.show(relativeTo: NSRect(x: web.bounds.maxX - 20, y: web.bounds.midY, width: 1, height: 1), of: web, preferredEdge: .minY)
+                replyHandler(["saved": true], nil)
+                #else
+                Task {
+                    do {
+                        let saved = try await PortalGeneratedReportExporter.shared.present(file: part.file, share: true, webView: web)
+                        replyHandler(["saved": saved], nil)
+                    } catch { replyHandler(["error": error.localizedDescription], nil) }
+                }
+                #endif
+            default: throw CocoaError(.fileReadCorruptFile)
+            }
+        } catch {
+            if pending?.id == id { pending = nil }
+            replyHandler(["error": "회의록 파일을 준비하지 못했습니다. 저장 공간과 인터넷 연결을 확인해 주세요."], nil)
+        }
+    }
+}
