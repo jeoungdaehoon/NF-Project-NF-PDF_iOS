@@ -37,6 +37,7 @@
         6C0000000000000000000001 = {isa = PBXBuildFile; fileRef = 6C0000000000000000000002; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
         6C0000000000000000000003 = {isa = PBXBuildFile; fileRef = 6C0000000000000000000004; };
 		5B0000000000000000000014 /* PortalPDFNoteWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B0000000000000000000024; };
+		5B000000000000000000007E /* ProjectFileLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B000000000000000000007F /* ProjectFileLibrary.swift */; };
 		5B0000000000000000000052 /* PDFExternalLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B0000000000000000000053 /* PDFExternalLink.swift */; };
 		5B0000000000000000000054 /* PDFScreenShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B0000000000000000000055 /* PDFScreenShare.swift */; };
 		5B000000000000000000005A /* PDFImageBackgroundRemoval.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B000000000000000000005B /* PDFImageBackgroundRemoval.swift */; };
@@ -66,6 +67,7 @@
         6C0000000000000000000002 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NFShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
         6C0000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NF/Documents/IncomingDocuments.swift; sourceTree = SOURCE_ROOT; };
 		5B0000000000000000000024 /* PortalPDFNoteWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NF/Web/PDF/PortalPDFNoteWorkspace.swift; sourceTree = SOURCE_ROOT; };
+		5B000000000000000000007F /* ProjectFileLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NF/Web/PDF/ProjectFileLibrary.swift; sourceTree = SOURCE_ROOT; };
 		5B0000000000000000000053 /* PDFExternalLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NF/Web/PDF/PDFExternalLink.swift; sourceTree = SOURCE_ROOT; };
 		5B0000000000000000000055 /* PDFScreenShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NF/Web/PDF/PDFScreenShare.swift; sourceTree = SOURCE_ROOT; };
 		5B000000000000000000005B /* PDFImageBackgroundRemoval.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NF/Web/PDF/PDFImageBackgroundRemoval.swift; sourceTree = SOURCE_ROOT; };
@@ -393,6 +395,7 @@
 				5DAB00000000000000000010 /* LocalChecks.swift in Sources */,
 				5B0000000000000000000010 /* PortalMeeting.swift in Sources */,
 				5B0000000000000000000014 /* PortalPDFNoteWorkspace.swift in Sources */,
+				5B000000000000000000007E /* ProjectFileLibrary.swift in Sources */,
 				5B0000000000000000000052 /* PDFExternalLink.swift in Sources */,
 				5B0000000000000000000054 /* PDFScreenShare.swift in Sources */,
 				5B000000000000000000005A /* PDFImageBackgroundRemoval.swift in Sources */,

@@ -63,6 +63,7 @@ struct MacLocalPDFDocument: Identifiable, Hashable {
     var folderID: String?
     var lastOpenedAt: Date?
     var htmlEncodingName: String?
+    var sourceURL: URL?
 
     var isHTML: Bool { localFileURL.pathExtension == "html" }
     var isDeleted: Bool { deletedAt != nil }
@@ -345,7 +346,8 @@ final class MacPDFLocalStorageRepository {
             deletedAt: metadata.deletedAt,
             folderID: metadata.folderID,
             lastOpenedAt: metadata.lastOpenedAt,
-            htmlEncodingName: metadata.htmlEncodingName
+            htmlEncodingName: metadata.htmlEncodingName,
+            sourceURL: metadata.sourceURLString.flatMap(URL.init(string:))
         )
     }
 
@@ -442,11 +444,7 @@ struct MacPDFLibraryView: View {
     var onRequestClose: (() -> Void)?
     var onSelectDocument: ((MacLocalPDFDocument) -> Void)?
     var onSelectAttachment: (MacPDFRemoteRequest) -> Void
-    @State private var charts: [MacNumbersChartFile.LibraryItem] = []
-    @State private var meetingFiles: [MacMeetingAttachment] = []
-    @State private var meetingLoadFailed = false
-    @State private var chartLoadFailed = false
-    @State private var chartRevision = 0
+    @State private var library = ProjectLibrary()
     @State private var section: MacPDFLibrarySection = .all
     @State private var searchText = ""
     @State private var documents: [MacLocalPDFDocument] = []
@@ -474,31 +472,30 @@ struct MacPDFLibraryView: View {
                 .accessibilityIdentifier("pdf.library.close")
                 Text("파일 리스트").font(.headline)
                 Spacer()
+                Menu {
+                    Button("파일 가져오기", systemImage: "folder") { isImporterPresented = true }
+                    Button("사진 → PDF", systemImage: "photo.on.rectangle") { isPhotosPresented = true }
+                    Button("URL 가져오기", systemImage: "link", action: importLink)
+                    Divider()
+                    Button("새 폴더", systemImage: "folder.badge.plus") {
+                        if let name = prompt("새 폴더", initial: "") {
+                            perform { try repository.createFolder(name, parentID: ["all", "root"].contains(folderID) ? nil : folderID) }
+                        }
+                    }
+                    Button("문서 연결 보드", systemImage: "point.3.connected.trianglepath.dotted") { showBoard = true }
+                } label: {
+                    Label("가져오기", systemImage: "folder")
+                }
+                .fixedSize()
+                Button("새 PDF", systemImage: "plus", action: createBlank)
+                    .buttonStyle(.borderedProminent)
                 Button("Drive", systemImage: "icloud") { isImporterPresented = true }
                     .buttonStyle(.borderless)
             }
             .padding(12)
             Divider()
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Menu {
-                        Button("파일 가져오기", systemImage: "folder") { isImporterPresented = true }
-                        Button("사진 → PDF", systemImage: "photo.on.rectangle") { isPhotosPresented = true }
-                        Button("URL 가져오기", systemImage: "link", action: importLink)
-                        Divider()
-                        Button("새 폴더", systemImage: "folder.badge.plus") {
-                            if let name = prompt("새 폴더", initial: "") {
-                                perform { try repository.createFolder(name, parentID: ["all", "root"].contains(folderID) ? nil : folderID) }
-                            }
-                        }
-                        Button("문서 연결 보드", systemImage: "point.3.connected.trianglepath.dotted") { showBoard = true }
-                    } label: {
-                        Label("가져오기", systemImage: "folder")
-                    }
-                    .fixedSize()
-                    Button("새 PDF", systemImage: "plus", action: createBlank)
-                        .buttonStyle(.borderedProminent)
-                }
+                LibraryProjectPicker(library: library) { section = .all; folderID = "all" }
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("문서 이름·폴더 검색", text: $searchText).textFieldStyle(.plain)
@@ -509,7 +506,7 @@ struct MacPDFLibraryView: View {
                     }
                 }
                 .padding(8)
-                .background(MacPDFPanelSurface(radius: 7))
+                .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                 HStack(spacing: 10) {
                     ForEach(MacPDFLibrarySection.allCases) { item in
                         Button {
@@ -537,77 +534,14 @@ struct MacPDFLibraryView: View {
             .padding(12)
             Divider()
 
-            if chartLoadFailed && section == .all {
-                Text("차트 목록을 불러오지 못했습니다.").font(.caption).foregroundStyle(.secondary)
-            }
-            if meetingLoadFailed && section == .all {
-                Text("회의록 목록을 불러오지 못했습니다.").font(.caption).foregroundStyle(.secondary)
-            }
-            if visibleDocuments.isEmpty && visibleCharts.isEmpty && visibleMeetingFiles.isEmpty {
-                ContentUnavailableView(
-                    section == .trash ? "휴지통이 비어 있습니다" : "표시할 파일이 없습니다",
-                    systemImage: section == .trash ? "trash" : "doc.richtext",
-                    description: Text("가져오기를 눌러 PDF나 HTML 문서를 추가할 수 있습니다.")
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List {
-                    ForEach(visibleMeetingFiles) { file in
-                        Button { openAttachment(file.source) } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "doc.text").frame(width: 36, height: 48)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(file.title).font(.system(size: 14, weight: .semibold)).lineLimit(2)
-                                    Text("주간보고 · HTML").font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                            }.contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("meeting.library.open." + file.id)
-                    }
-                    ForEach(visibleCharts) { chart in
-                        Button { openAttachment(chart.source) } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "tablecells").frame(width: 36, height: 48)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(chart.name).font(.system(size: 14, weight: .semibold)).lineLimit(2)
-                                    Text(chart.createdAt.formatted(date: .abbreviated, time: .shortened))
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                            }.contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("chart.library.open." + chart.id)
-                    }
-                    ForEach(visibleDocuments) { document in
-                        documentRow(document)
-                    }
-                }
-            }
+            fileList
         }
-        .onReceive(NotificationCenter.default.publisher(for: MacNumbersChartFile.libraryChanged)) { _ in chartRevision += 1 }
-        .task {
-            do {
-                let files = try await MacMeetingAttachment.load()
-                guard !Task.isCancelled else { return }
-                meetingFiles = files
-                meetingLoadFailed = false
-            } catch {
-                if !Task.isCancelled { meetingFiles = []; meetingLoadFailed = true }
-            }
+        .overlay(alignment: .bottom) { LibraryFeedback(library: library) }
+        .overlay {
+            if let preview = library.preview { LibrarySlide(library: library, preview: preview).id(preview.id) }
         }
-        .task(id: chartRevision) {
-            do {
-                let items = try await MacNumbersChartFile.libraryItems()
-                guard !Task.isCancelled else { return }
-                charts = items
-                chartLoadFailed = false
-            } catch {
-                if !Task.isCancelled { charts = []; chartLoadFailed = true }
-            }
-        }
+        .onReceive(NotificationCenter.default.publisher(for: MacNumbersChartFile.libraryChanged)) { _ in library.revision += 1 }
+        .task(id: library.revision) { await loadLibrary() }
         .fileImporter(
             isPresented: $isImporterPresented,
             allowedContentTypes: [.pdf, .image] + MacHTMLPreviewView.fileExtensions.compactMap { UTType(filenameExtension: $0) },
@@ -656,19 +590,61 @@ struct MacPDFLibraryView: View {
         .onReceive(NotificationCenter.default.publisher(for: MacPDFLocalStorageRepository.didChangeNotification)) { _ in reload() }
     }
 
-    private var visibleCharts: [MacNumbersChartFile.LibraryItem] {
-        guard section == .all, folderID == "all" || folderID == "root" else { return [] }
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return charts.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
+    private func loadLibrary() async {
+        await library.load()
+        // Older portals expose charts and weekly reports through the original endpoints.
+        guard library.failed, !Task.isCancelled, let cookie = await ProjectLibrary.cookie() else { return }
+        library.bind(cookie, cookie: cookie)
+        let charts = try? await MacNumbersChartFile.libraryItems()
+        let meetings = try? await MacMeetingAttachment.load()
+        guard !Task.isCancelled, await ProjectLibrary.cookie() == cookie else { return }
+        library.files += (charts ?? []).map {
+            ProjectFile(id: $0.id, group: "", name: $0.name, path: "NF › 차트", href: "", modified: $0.createdAt.timeIntervalSince1970 * 1000, chart: true, standard: true)
+        }
+        library.files += (meetings ?? []).map {
+            ProjectFile(id: $0.id, group: "", name: $0.title, path: "NF › 주간보고", href: "", modified: 0, chart: false, standard: true)
+        }
     }
 
-    private var visibleMeetingFiles: [MacMeetingAttachment] {
-        guard section == .all, folderID == "all" || folderID == "root" else { return [] }
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let localIDs = Set(documents.filter { $0.isHTML && !$0.isDeleted }.map { $0.id })
-        return meetingFiles.filter { item in
-            guard let source = item.source, !localIDs.contains(MacPDFLocalStorageRepository.htmlID(source)) else { return false }
-            return query.isEmpty || item.title.localizedCaseInsensitiveContains(query)
+    private var fileList: some View {
+        let mode: ProjectLibrary.Filter = switch section {
+        case .all: .all
+        case .favorites: .favorites
+        case .recent: .recent
+        case .trash: .trash
+        }
+        let localIDs = Set(documents.filter(\.isHTML).map(\.id))
+        let remote = ["root", "all"].contains(folderID) ? library.visible(mode, search: searchText).filter {
+            !$0.name.hasSuffix(".html") || !localIDs.contains(MacPDFLocalStorageRepository.htmlID($0.source))
+        } : []
+        let base = remote.filter { mode != .all || library.inLibrary($0) }
+        let groups = mode == .all && folderID == "all" ? library.active : []
+        let local = visibleDocuments
+        return ScrollView {
+            LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                ForEach(base) { file in
+                    LibraryFileRow(library: library, file: file, open: file.standard ? { openAttachment(file.source) } : nil)
+                }
+                ForEach(local) { document in
+                    documentRow(document)
+                        .padding(.vertical, 10)
+                        .overlay(alignment: .bottom) { Divider().padding(.leading, 48) }
+                }
+                if local.isEmpty && base.isEmpty && groups.isEmpty && !library.loading {
+                    ContentUnavailableView(section == .trash ? "휴지통이 비어 있습니다" : "표시할 파일이 없습니다",
+                                           systemImage: section == .trash ? "trash" : "doc.richtext")
+                        .padding(.vertical, 32)
+                }
+                ForEach(groups) { project in
+                    let rows = remote.filter { $0.group == project.id && !library.inLibrary($0) }
+                    Section {
+                        ForEach(rows) { file in LibraryFileRow(library: library, file: file) }
+                        if rows.isEmpty { Text("표시할 문서가 없습니다").foregroundStyle(.secondary).padding() }
+                    } header: {
+                        LibraryGroupHeader(name: project.name, count: rows.count, background: Color(nsColor: .windowBackgroundColor))
+                    }
+                }
+            }.padding(.horizontal, 16)
         }
     }
 
@@ -684,45 +660,78 @@ struct MacPDFLibraryView: View {
     }
 
     private func documentRow(_ document: MacLocalPDFDocument) -> some View {
-        Button {
-            openDocument(document)
-        } label: {
-            HStack(spacing: 12) {
-                Group {
-                    if document.isHTML { Image(systemName: "doc.text") }
-                    else { MacPDFLibraryThumbnail(fileURL: document.localFileURL, modifiedAt: document.modifiedAt) }
+        HStack(spacing: 4) {
+            Button {
+                openDocument(document)
+            } label: {
+                HStack(spacing: 12) {
+                    Group {
+                        if document.isHTML { Image(systemName: "doc.text") }
+                        else { MacPDFLibraryThumbnail(fileURL: document.localFileURL, modifiedAt: document.modifiedAt) }
+                    }
+                    .frame(width: 36, height: 48)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(document.fileName).font(.system(size: 14, weight: .semibold)).lineLimit(2)
+                        Text("\(document.modifiedAt.formatted(date: .abbreviated, time: .shortened)) · \(ByteCountFormatter.string(fromByteCount: document.fileSize, countStyle: .file))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(location(document)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    Spacer()
+                    if document.isFavorite { Image(systemName: "star.fill").foregroundStyle(.yellow) }
                 }
-                .frame(width: 36, height: 48)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(document.fileName).font(.system(size: 14, weight: .semibold)).lineLimit(2)
-                    Text("\(document.modifiedAt.formatted(date: .abbreviated, time: .shortened)) · \(ByteCountFormatter.string(fromByteCount: document.fileSize, countStyle: .file))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                if document.isFavorite { Image(systemName: "star.fill").foregroundStyle(.yellow) }
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("pdf.library.open.\(document.id)")
+            .disabled(document.isDeleted)
+            .contextMenu { actions(document) }
+            Menu { actions(document) } label: { Image(systemName: "ellipsis").frame(width: 36, height: 40).contentShape(Rectangle()) }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel(document.fileName + " 더보기")
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("pdf.library.open.\(document.id)")
-        .contextMenu {
-            if document.isDeleted {
-                Button("복원") { perform { try repository.restore(document) } }
-                Button("영구 삭제", role: .destructive) { deletion = document }
-            } else {
-                Button("이름 변경") { if let name = prompt("파일 이름 변경", initial: document.fileName) { perform { try repository.rename(document, name: name) } } }
-                Button("복제") { perform { _ = try repository.duplicate(document) } }
-                Menu("폴더로 이동") {
-                    Button("최상위") { perform { try repository.move(document, folderID: nil) } }
-                    ForEach(folders) { folder in Button(folder.name) { perform { try repository.move(document, folderID: folder.id) } } }
-                }
-                Button(document.isFavorite ? "즐겨찾기 해제" : "즐겨찾기") {
-                    perform { try repository.toggleFavorite(document) }
-                }
-                Button("휴지통으로 이동", role: .destructive) {
-                    perform { try repository.moveToTrash(document) }
-                }
+    }
+
+    private func sourceFile(_ document: MacLocalPDFDocument) -> ProjectFile? {
+        guard let url = document.sourceURL, MacPortalConfig.isPortalURL(url) else { return nil }
+        return library.files.first { $0.source.path == url.path }
+    }
+
+    private func location(_ document: MacLocalPDFDocument) -> String {
+        if let source = sourceFile(document) { return source.path }
+        var names: [String] = []
+        var id = document.folderID
+        var seen = Set<String>()
+        while let current = id, seen.insert(current).inserted, let folder = folders.first(where: { $0.id == current }) {
+            names.insert(folder.name, at: 0)
+            id = folder.parentID
+        }
+        return (["내 문서"] + names).joined(separator: " › ")
+    }
+
+    @ViewBuilder private func actions(_ document: MacLocalPDFDocument) -> some View {
+        Button("파일 경로 상세페이지 열기", systemImage: "folder") {
+            if let source = sourceFile(document), source.page != nil { library.preview = .init(file: source, page: true) }
+            else { NSWorkspace.shared.activateFileViewerSelecting([document.localFileURL]) }
+        }
+        if !document.isDeleted {
+            ShareLink(item: document.localFileURL) { Label("파일 공유", systemImage: "square.and.arrow.up") }
+        }
+        Divider()
+        if document.isDeleted {
+            Button("복원", systemImage: "arrow.uturn.backward") { perform { try repository.restore(document) } }
+            Button("영구 삭제", systemImage: "trash", role: .destructive) { deletion = document }
+        } else {
+            Button("이름 변경", systemImage: "pencil") { if let name = prompt("파일 이름 변경", initial: document.fileName) { perform { try repository.rename(document, name: name) } } }
+            Button("복제", systemImage: "doc.on.doc") { perform { _ = try repository.duplicate(document) } }
+            Menu("폴더로 이동", systemImage: "folder") {
+                Button("최상위") { perform { try repository.move(document, folderID: nil) } }
+                ForEach(folders) { folder in Button(folder.name) { perform { try repository.move(document, folderID: folder.id) } } }
+            }
+            Button(document.isFavorite ? "즐겨찾기 해제" : "즐겨찾기", systemImage: "star") {
+                perform { try repository.toggleFavorite(document) }
+            }
+            Button("휴지통으로 이동", systemImage: "trash", role: .destructive) {
+                perform { try repository.moveToTrash(document) }
             }
         }
     }
@@ -736,7 +745,7 @@ struct MacPDFLibraryView: View {
             case .trash: document.isDeleted
             }
             let folderMatches = folderID == "all" || (folderID == "root" ? document.folderID == nil : document.folderID == folderID)
-            let folder = folders.first { $0.id == document.folderID }?.name ?? "내 문서"
+            let folder = location(document)
             let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
             return sectionMatches && folderMatches && (query.isEmpty ||
                 document.fileName.localizedCaseInsensitiveContains(query) || folder.localizedCaseInsensitiveContains(query))

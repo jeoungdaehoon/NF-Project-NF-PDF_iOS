@@ -17,12 +17,14 @@ struct PortalPDFDocumentsView: View {
     @Environment(\.portalAppTheme) private var portalTheme
     private let repository = PortalPDFLocalStorageRepository()
 
+    @State private var library = ProjectLibrary()
     @State private var selectedSection: PortalPDFDocumentSection = .all
     @State private var searchQuery = ""
     @State private var documents: [PortalLocalPDFDocument] = []
     @State private var folders: [PortalLocalPDFFolder] = []
     @State private var selectedFolderID: String?
     @State private var targetedFolderID: String?
+    @State private var locationDocument: PortalLocalPDFDocument?
     @State private var selectedDocument: PortalLocalPDFDocument?
     @State private var deletionRequest: PortalPDFDocumentDeletionRequest?
     @State private var renamingDocument: PortalLocalPDFDocument?
@@ -44,11 +46,11 @@ struct PortalPDFDocumentsView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                     pageHeader
-                    sectionTabs
+                    sectionTabs.padding(.bottom, 8)
                     if selectedSection == .search {
-                        searchField
+                        searchField.padding(.bottom, 8)
                     }
                     documentContent
                 }
@@ -86,6 +88,7 @@ struct PortalPDFDocumentsView: View {
             .task {
                 reloadDocuments()
             }
+            .task(id: library.revision) { await library.load() }
             .onReceive(NotificationCenter.default.publisher(for: PortalPDFLocalStorageRepository.didChangeNotification)) { _ in
                 reloadDocuments()
             }
@@ -94,6 +97,18 @@ struct PortalPDFDocumentsView: View {
             }
             .fullScreenCover(isPresented: $isCloudCenterPresented, onDismiss: reloadDocuments) {
                 PortalPDFCloudCenterView()
+            }
+            .sheet(item: $locationDocument) { document in
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(document.fileName).font(.headline)
+                    Text(metadataText(for: document)).font(.subheadline).foregroundStyle(.secondary)
+                    Label(location(document), systemImage: "folder")
+                    Button("폴더 열기") {
+                        selectedSection = .all
+                        selectedFolderID = document.folderID
+                        locationDocument = nil
+                    }.buttonStyle(.borderedProminent)
+                }.padding(24).presentationDetents([.medium]).presentationDragIndicator(.visible)
             }
             .fileImporter(
                 isPresented: $isFileImporterPresented,
@@ -159,6 +174,11 @@ struct PortalPDFDocumentsView: View {
                 }
             }
         }
+        .overlay(alignment: .bottom) { LibraryFeedback(library: library) }
+        .overlay {
+            if let preview = library.preview { LibrarySlide(library: library, preview: preview).id(preview.id) }
+        }
+        .tint(portalTheme.accentColor)
         .background(documentLibraryBackgroundColor.ignoresSafeArea())
         .preferredColorScheme(portalTheme.colorScheme)
     }
@@ -178,6 +198,14 @@ struct PortalPDFDocumentsView: View {
 
     private var documentToolbarActions: some View {
         HStack(spacing: 2) {
+            Menu { documentAddMenuButtons } label: {
+                Image(systemName: "folder.badge.plus").frame(width: 44, height: 44)
+            }.accessibilityLabel("가져오기")
+            Button { presentDocumentInput(.newDocument) } label: {
+                Label("새 PDF", systemImage: "plus").labelStyle(.titleAndIcon)
+                    .font(.subheadline.weight(.semibold)).fixedSize().padding(.horizontal, 10)
+                    .frame(minHeight: 34).background(portalTheme.accentColor.opacity(0.14), in: Capsule())
+            }.accessibilityLabel("새 PDF")
             Button {
                 isCloudCenterPresented = true
             } label: {
@@ -194,23 +222,17 @@ struct PortalPDFDocumentsView: View {
 
     private var pageHeader: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("PDF 문서함")
+            Text("파일 리스트")
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(portalTheme.foregroundColor)
-            HStack(spacing: 8) {
-                Menu {
-                    documentAddMenuButtons
-                } label: {
-                    Label("가져오기", systemImage: "folder")
-                }
-                .buttonStyle(.borderedProminent)
-                Button("새 PDF", systemImage: "plus") { presentDocumentInput(.newDocument) }
-                    .buttonStyle(.bordered)
+            LibraryProjectPicker(library: library) {
+                selectedSection = .all
+                selectedFolderID = nil
             }
             .tint(portalTheme.accentColor)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.bottom, 6)
+        .padding(.bottom, 12)
     }
 
     private var sectionTabs: some View {
@@ -263,10 +285,7 @@ struct PortalPDFDocumentsView: View {
         .frame(height: 44)
         .background(portalTheme.surfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(portalTheme.borderColor, lineWidth: 1)
-        }
+
     }
 
     @ViewBuilder
@@ -321,6 +340,10 @@ struct PortalPDFDocumentsView: View {
     @ViewBuilder
     private var documentContent: some View {
         let visibleDocuments = filteredDocuments
+        let mode: ProjectLibrary.Filter = selectedSection == .favorites ? .favorites : selectedSection == .trash ? .trash : .all
+        let remote = selectedFolderID == nil ? library.visible(mode, search: selectedSection == .search ? searchQuery : "") : []
+        let base = remote.filter { mode != .all || library.inLibrary($0) }
+        let groups = mode == .all && selectedFolderID == nil ? library.active : []
         if let selectedFolder {
             selectedFolderHeader(selectedFolder)
         }
@@ -329,11 +352,21 @@ struct PortalPDFDocumentsView: View {
                 folderRow(folder)
             }
         }
-        if visibleDocuments.isEmpty && (selectedSection != .all || selectedFolderID != nil || folders.isEmpty) {
+        ForEach(base) { file in LibraryFileRow(library: library, file: file) }
+        if !library.loading && base.isEmpty && groups.isEmpty && visibleDocuments.isEmpty && (selectedSection != .all || selectedFolderID != nil || folders.isEmpty) {
             emptyState
         } else {
             ForEach(visibleDocuments) { document in
                 documentRow(document)
+            }
+        }
+        ForEach(groups) { project in
+            let rows = remote.filter { $0.group == project.id && !library.inLibrary($0) }
+            Section {
+                ForEach(rows) { file in LibraryFileRow(library: library, file: file) }
+                if rows.isEmpty { Text("표시할 문서가 없습니다").foregroundStyle(.secondary).padding(.vertical, 20) }
+            } header: {
+                LibraryGroupHeader(name: project.name, count: rows.count, background: documentLibraryBackgroundColor)
             }
         }
     }
@@ -406,22 +439,49 @@ struct PortalPDFDocumentsView: View {
         .accessibilityHint("폴더를 열거나 문서를 길게 눌러 이 폴더로 이동할 수 있습니다.")
     }
 
+    private func location(_ document: PortalLocalPDFDocument) -> String {
+        if let source = document.sourceURL, source.host == ProjectLibrary.origin.host,
+           let file = library.files.first(where: { $0.source.path == source.path }) { return file.path }
+        let folder = folders.first { $0.id == document.folderID }
+        return ["내 문서", folder?.name].compactMap { $0 }.joined(separator: " › ")
+    }
+
     private func documentRow(_ document: PortalLocalPDFDocument) -> some View {
         HStack(alignment: .center, spacing: 12) {
-            PortalPDFDocumentThumbnailView(document: document)
+            HStack(spacing: 12) {
+                PortalPDFDocumentThumbnailView(document: document)
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text(document.fileName)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(portalTheme.foregroundColor)
-                    .lineLimit(2)
-                Text(metadataText(for: document))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(portalTheme.mutedColor)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(document.fileName)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(portalTheme.foregroundColor)
+                        .lineLimit(2)
+                    Text(metadataText(for: document))
+                        .font(.caption).foregroundStyle(portalTheme.mutedColor)
+                    Text(location(document))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(portalTheme.mutedColor)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if document.isFavorite { Image(systemName: "star.fill").foregroundStyle(.yellow) }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if !document.isDeleted { selectedDocument = document }
+            }
             Menu {
+                if !document.isDeleted {
+                    Button("파일 경로 상세페이지 열기", systemImage: "folder") {
+                        if let source = document.sourceURL, source.host == ProjectLibrary.origin.host,
+                           let file = library.files.first(where: { $0.source.path == source.path }) {
+                            library.preview = .init(file: file, page: true)
+                        } else {
+                            locationDocument = document
+                        }
+                    }
+                    ShareLink(item: document.localFileURL) { Label("파일 공유", systemImage: "square.and.arrow.up") }
+                }
                 Button {
                     beginRenaming(document)
                 } label: {
@@ -457,7 +517,7 @@ struct PortalPDFDocumentsView: View {
                     Button(role: .destructive) {
                         deletionRequest = PortalPDFDocumentDeletionRequest(document: document, kind: .trash)
                     } label: {
-                        Label("삭제", systemImage: "trash")
+                        Label("휴지통으로 이동", systemImage: "trash")
                     }
                 }
             } label: {
@@ -478,10 +538,6 @@ struct PortalPDFDocumentsView: View {
             Rectangle().fill(portalTheme.borderColor).frame(height: 1)
         }
         .contentShape(Rectangle())
-        .onTapGesture {
-            guard !document.isDeleted else { return }
-            selectedDocument = document
-        }
         .draggable(document.id) {
             HStack(spacing: 12) {
                 Image(systemName: "doc.richtext.fill")
@@ -528,7 +584,7 @@ struct PortalPDFDocumentsView: View {
                 return activeDocuments
             }
             return activeDocuments.filter {
-                $0.fileName.localizedCaseInsensitiveContains(searchQuery)
+                $0.fileName.localizedCaseInsensitiveContains(searchQuery) || location($0).localizedCaseInsensitiveContains(searchQuery)
             }
         case .favorites:
             return documents.filter { !$0.isDeleted && $0.isFavorite }
