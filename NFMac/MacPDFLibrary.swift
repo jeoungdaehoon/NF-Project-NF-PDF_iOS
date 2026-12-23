@@ -321,6 +321,11 @@ final class MacPDFLocalStorageRepository {
         try JSONEncoder().encode(metadata).write(to: metadataURL(for: metadata.id), options: [.atomic])
     }
 
+    func meetingViewer(for document: MacLocalPDFDocument) -> URL? {
+        guard document.isHTML, let source = metadata(for: document.id)?.sourceURLString.flatMap(URL.init(string:)) else { return nil }
+        return PortalMarkdownEditorURL.forArtifact(source, origin: MacPortalConfig.origin, mode: .preview)
+    }
+
     private func metadata(for identifier: String) -> Metadata? {
         guard let data = try? Data(contentsOf: metadataURL(for: identifier)) else { return nil }
         return try? JSONDecoder().decode(Metadata.self, from: data)
@@ -1431,6 +1436,9 @@ struct MacRemotePDFPreviewView: View {
                 let data = try Data(contentsOf: local.localFileURL, options: .mappedIfSafe)
                 try Task.checkCancellation()
                 if local.isHTML {
+                    if data.range(of: Data(#"data-nf-meeting="2""#.utf8)) != nil {
+                        markdownEditorURL = repository.meetingViewer(for: local)
+                    }
                     htmlEncodingName = local.htmlEncodingName
                     isHTML = true
                     didStoreLocally = true
@@ -1494,6 +1502,9 @@ struct MacRemotePDFPreviewView: View {
             } else if !isMarkdown, MacHTMLPreviewView.matches(fileName: title, sourceURL: request.url, mimeType: mimeType) {
                 if previewURL.path.hasPrefix("/api/artifacts/files/"), response.url?.path != previewURL.path {
                     throw URLError(.userAuthenticationRequired)
+                }
+                if data.range(of: Data(#"data-nf-meeting="2""#.utf8)) != nil {
+                    markdownEditorURL = PortalMarkdownEditorURL.forArtifact(request.url, origin: MacPortalConfig.origin, mode: .preview)
                 }
                 htmlEncodingName = response.textEncodingName
                 isHTML = true

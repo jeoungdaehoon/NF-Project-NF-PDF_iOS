@@ -48,7 +48,7 @@ final class PortalMeeting: NSObject, AVAudioRecorderDelegate {
     )
 #endif
 #if os(macOS)
-    private var shareDelegate: MeetingShareDelegate?
+    private var shareDelegates: [UUID: MeetingShareDelegate] = [:]
 #endif
     private var inlinePlayer: AVAudioPlayer?
     private var inlinePlaybackID: String?
@@ -543,11 +543,16 @@ final class PortalMeeting: NSObject, AVAudioRecorderDelegate {
         try FileManager.default.removeItem(at: local)
         return true
     }
+    private static let recordingExtensions = [
+        "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/webm": "webm",
+        "audio/mpeg": "mp3", "audio/ogg": "ogg", "audio/wav": "wav"
+    ]
     private func remoteAudio(_ row: Record, webView: WKWebView) async throws -> URL {
+        guard let ext = Self.recordingExtensions[row.mimeType] else { throw failure("지원하지 않는 녹음 형식입니다.") }
         guard let expected = row.md5Checksum, row.driveReady == true else { throw failure("검증된 Drive 원본이 없습니다.") }
         let request = try await portalRequest("/api/meetings/audio", row: row, webView: webView)
         let (download, response) = try await URLSession.shared.download(for: request, delegate: MeetingNoRedirect())
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("nf-meeting-\(UUID().uuidString).m4a")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("nf-meeting-\(UUID().uuidString).\(ext)")
         do {
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw failure("Drive 원본을 가져오지 못했습니다.") }
             try FileManager.default.moveItem(at: download, to: file)
@@ -559,7 +564,7 @@ final class PortalMeeting: NSObject, AVAudioRecorderDelegate {
             throw error
         }
     }
-    private func sharedDriveRow(_ id: String, user: String, report: String, webView: WKWebView) async throws -> Record {
+    private func sharedDriveRow(_ id: String, user: String, report: String, webView: WKWebView, sharing: Bool = false) async throws -> Record {
         guard UUID(uuidString: id) != nil, !user.isEmpty, !report.isEmpty else { throw failure("녹음 정보를 확인해 주세요.") }
         var row = Record(id: id, nativeId: id, userId: user, reportId: report, createdAt: "", complete: true)
         let request = try await portalRequest("/api/meetings", row: row, webView: webView)
@@ -570,7 +575,8 @@ final class PortalMeeting: NSObject, AVAudioRecorderDelegate {
               let rows = body["recordings"] as? [[String: Any]],
               let saved = rows.first(where: { $0["id"] as? String == id && $0["uploaderId"] as? String == user && $0["ready"] as? Bool == true }),
               let size = saved["size"] as? Int, size > 0, size <= 256 * 1024 * 1024,
-              let mimeType = saved["mimeType"] as? String, ["audio/mp4", "audio/x-m4a"].contains(mimeType),
+              let mimeType = saved["mimeType"] as? String,
+              (sharing ? Self.recordingExtensions[mimeType] != nil : ["audio/mp4", "audio/x-m4a"].contains(mimeType)),
               let checksum = saved["md5Checksum"] as? String, checksum.count == 32 else { throw failure("검증된 Drive 녹음 공유 권한을 확인해 주세요.") }
         row.size = size; row.md5Checksum = checksum; row.driveReady = true; row.mimeType = mimeType
         row.seconds = saved["seconds"] as? Double ?? Double(saved["seconds"] as? Int ?? 0)
@@ -578,18 +584,39 @@ final class PortalMeeting: NSObject, AVAudioRecorderDelegate {
         row.recordingSettings = PortalMeetingRecordingSettings(transcriptionMode: "after")
         return row
     }
-    private func presentShare(_ row: Record, webView: WKWebView) async throws {
+    private func presentShare(_ row: Record, webView: WKWebView, remoteOnly: Bool = false) async throws {
         guard row.complete, current == nil else { throw failure("녹음 종료 후 공유해 주세요.") }
-        let temporary = row.driveReady == true ? try await remoteAudio(row, webView: webView) : nil
-        let file = try temporary ?? path(row.id, "m4a")
+        let local = try path(row.id, "m4a")
+        var hasOriginal = !remoteOnly && ["audio/mp4", "audio/x-m4a"].contains(row.mimeType)
+            && row.size > 0 && (try? local.resourceValues(forKeys: [.fileSizeKey]).fileSize) == row.size
+        if hasOriginal, let expected = row.md5Checksum {
+            let actual = await Task.detached(priority: .utility) { try? Self.digest(local) }.value
+            hasOriginal = actual == expected
+        }
+        guard hasOriginal || row.driveReady == true else { throw failure("공유할 녹음 원본을 확인해 주세요.") }
+        let temporary = hasOriginal ? nil : try await remoteAudio(row, webView: webView)
+        let file = temporary ?? local
         guard FileManager.default.fileExists(atPath: file.path) else { throw failure("공유할 녹음 파일이 없습니다.") }
 #if os(macOS)
-        let delegate = MeetingShareDelegate(temporary: temporary) { [weak self] in self?.shareDelegate = nil }
-        shareDelegate = delegate
-        let picker = NSSharingServicePicker(items: [file]); picker.delegate = delegate
-        picker.show(relativeTo: webView.bounds, of: webView, preferredEdge: .minY)
+        let visible = webView.visibleRect
+        guard webView.window != nil, !visible.isEmpty else {
+            if let temporary { try? FileManager.default.removeItem(at: temporary) }
+            throw failure("녹음 화면을 열고 다시 공유해 주세요.")
+        }
+        let token = UUID()
+        let picker = NSSharingServicePicker(items: [file])
+        let delegate = MeetingShareDelegate(picker: picker, temporary: temporary) { [weak self] in
+            self?.shareDelegates[token] = nil
+        }
+        shareDelegates[token] = delegate
+        picker.delegate = delegate
+        let anchor = CGRect(x: visible.midX, y: visible.midY, width: 1, height: 1)
+        picker.show(relativeTo: anchor, of: webView, preferredEdge: .minY)
 #else
-        guard var presenter = webView.window?.rootViewController else { throw failure("공유 화면을 열 수 없습니다.") }
+        guard var presenter = webView.window?.rootViewController else {
+            if let temporary { try? FileManager.default.removeItem(at: temporary) }
+            throw failure("공유 화면을 열 수 없습니다.")
+        }
         while let next = presenter.presentedViewController { presenter = next }
         let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = webView
@@ -640,8 +667,8 @@ final class PortalMeeting: NSObject, AVAudioRecorderDelegate {
                 guard row.seconds > 0 else { throw failure("Drive 녹음 길이를 확인해 주세요.") }
                 try save(row); output["result"] = try object(row)
             case "shareRemote":
-                let row = try await sharedDriveRow(id, user: user, report: report, webView: webView)
-                try await presentShare(row, webView: webView)
+                let row = try await sharedDriveRow(id, user: user, report: report, webView: webView, sharing: true)
+                try await presentShare(row, webView: webView, remoteOnly: true)
                 output["result"] = true
             case "summarize":
                 guard !aiBusy else { throw failure("다른 단말 AI 작업이 진행 중입니다.") }; aiBusy = true; defer { aiBusy = false }
@@ -752,9 +779,14 @@ private final class MeetingNoRedirect: NSObject, URLSessionTaskDelegate, Sendabl
 #if os(macOS)
 @MainActor
 private final class MeetingShareDelegate: NSObject, NSSharingServicePickerDelegate, NSSharingServiceDelegate {
-    let temporary: URL?
-    let completion: () -> Void
-    init(temporary: URL?, completion: @escaping () -> Void) { self.temporary = temporary; self.completion = completion }
+    private let picker: NSSharingServicePicker
+    private let temporary: URL?
+    private let completion: () -> Void
+    init(picker: NSSharingServicePicker, temporary: URL?, completion: @escaping () -> Void) {
+        self.picker = picker
+        self.temporary = temporary
+        self.completion = completion
+    }
     private func finish() { if let temporary { try? FileManager.default.removeItem(at: temporary) }; completion() }
     func sharingServicePicker(_ sharingServicePicker: NSSharingServicePicker, didChoose service: NSSharingService?) { if service == nil { finish() } }
     func sharingServicePicker(_ sharingServicePicker: NSSharingServicePicker, delegateFor sharingService: NSSharingService) -> (any NSSharingServiceDelegate)? { self }

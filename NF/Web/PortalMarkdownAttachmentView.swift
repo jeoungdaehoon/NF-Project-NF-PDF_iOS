@@ -98,6 +98,16 @@ struct PortalMarkdownAttachmentView: View {
     @AppStorage("nf.pdf.editor.fullscreen.mode.enabled") private var isAttachmentFullscreen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    init(document: PortalTextAttachment, title: String, source: URL, onClose: @escaping () -> Void) {
+        self.document = document
+        self.title = title
+        self.source = source
+        self.onClose = onClose
+        if case let .html(data, _) = document, data.range(of: Data(#"data-nf-meeting="2""#.utf8)) != nil {
+            _editorURL = State(initialValue: PortalMarkdownEditorURL.forArtifact(source, origin: PortalConfig.portalOrigin, mode: .preview))
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {

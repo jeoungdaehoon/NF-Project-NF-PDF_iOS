@@ -47,6 +47,31 @@ struct PortalMeetingAudioQualityTests {
             #expect(peak <= 1)
         }
     }
+    @Test func attenuatesRoomRumbleWithoutLosingTheLastPartialFrame() {
+        var samples = (0..<16087).map { sin(Float($0) * 2 * .pi * 60 / 16000) * 0.012 }
+        let original = samples
+        var level = PortalMeetingAudioLevel()
+        samples.withUnsafeMutableBufferPointer { buffer in
+            level.process(buffer.baseAddress!, count: buffer.count, rate: 16000)
+        }
+        let energy = samples.reduce(0.0) { $0 + Double($1 * $1) }
+        let before = original.reduce(0.0) { $0 + Double($1 * $1) }
+        #expect(energy < before * 0.12)
+        #expect(samples.last != original.last)
+        #expect(samples.count == original.count)
+    }
+    @Test func quietSpeechThenSilenceAndSuddenPeak() {
+        var samples = (0..<8000).map { sin(Float($0) * 2 * .pi * 240 / 16000) * 0.012 }
+        samples += [Float](repeating: 0, count: 320)
+        samples.append(-1)
+        var level = PortalMeetingAudioLevel()
+        samples.withUnsafeMutableBufferPointer { buffer in
+            level.process(buffer.baseAddress!, count: buffer.count, rate: 16000)
+        }
+        #expect(samples[7000..<8000].max()! > 0.025)
+        #expect(samples[8000..<8320].allSatisfy { $0 == 0 })
+        #expect(samples.last! < -0.8 && samples.last! > -0.90)
+    }
     @Test func queuePreservesOrderAndReportsSaturation() throws {
         let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
         let queue = try PortalMeetingPcmQueue(format: format, capacity: 2, frameCapacity: 32)

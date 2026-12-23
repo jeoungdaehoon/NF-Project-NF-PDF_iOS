@@ -1,19 +1,59 @@
 import AVFoundation
 import Foundation
 
-/// Bounded, frame-preserving gain for a derived transcription file. Silence
-/// is not removed; sub -55dBFS noise is not deliberately amplified.
+/// Process only derived 16 kHz mono PCM. Match MeetingSpeechProcessor on the web.
+/// Preserve the sample count and original timecodes, including silent passages.
 nonisolated struct PortalMeetingAudioLevel {
-    private var gain: Float = 1
+    private var gain = 1.0
+    private var noise = 0.0035
+    private var boost = 1.0
+    private var z1 = 0.0, z2 = 0.0
+    private var block = [Double](repeating: 0, count: 320)
+
     mutating func process(_ values: UnsafeMutablePointer<Float>, count: Int, rate: Double) {
-        guard count > 0 else { return }
-        var energy: Float = 0, peak: Float = 0
-        for i in 0..<count { energy += values[i] * values[i]; peak = max(peak, abs(values[i])) }
-        let rms = sqrt(energy / Float(count))
-        let target: Float = rms < 0.00178 || peak == 0 ? 1 : max(1, min(4, min(0.0631 / rms, 0.891 / peak)))
-        let step = Float(1 - exp(-1 / (rate * (target < gain ? 0.02 : 0.4))))
-        let ceiling: Float = peak > 0 ? max(1, 0.891 / peak) : 1
-        for i in 0..<count { gain = min(ceiling, gain + (target - gain) * step); values[i] = max(-1, min(1, values[i] * gain)) }
+        guard count > 0, rate == 16000 else { return }
+        for start in stride(from: 0, to: count, by: block.count) {
+            let n = min(block.count, count - start)
+            var raw = 0.0, power = 0.0, difference = 0.0, peak = 0.0
+            for i in 0..<n {
+                let x = Double(values[start + i])
+                // 95 Hz Butterworth high-pass for low-frequency room noise.
+                let y = 0.9739652275 * x + z1
+                z1 = -1.947930455 * x + 1.9472525307 * y + z2
+                z2 = 0.9739652275 * x - 0.9486083792 * y
+                raw += x * x
+                power += y * y
+                if i > 0 {
+                    let delta = y - block[i - 1]
+                    difference += delta * delta
+                }
+                peak = max(peak, abs(y))
+                block[i] = y
+            }
+            let rms = sqrt(power / Double(n))
+            let slope = difference / max(power, 1e-12)
+            let speech = rms > max(0.00178, noise * 1.6) && slope > 0.0019 && slope < 1.25
+            if !speech {
+                noise += (max(0.001, min(0.01, rms)) - noise) * (rms < noise ? 0.2 : 0.08)
+            }
+            if raw < Double(n) * 0.00178 * 0.00178 {
+                z1 = 0; z2 = 0; gain = 1; boost = 1
+                continue
+            }
+            // Track speech separately so pauses do not inherit the last speaker's boost.
+            let ceiling = 0.891 / max(peak, 1e-6)
+            let target = speech ? min(4, max(1, 0.0631 / rms)) : 1
+            let time = !speech ? 0.4 : (target < boost ? 0.02 : 0.12)
+            boost += (target - boost) * (1 - exp(-Double(n) / (rate * time)))
+            let background = rms < noise * 1.6 ? 0.5 : 1.0
+            let desired = min(ceiling, speech ? boost : background)
+            gain = min(gain, ceiling)
+            let step = 1 - exp(-1 / (rate * 0.004))
+            for i in 0..<n {
+                gain += (desired - gain) * step
+                values[start + i] = Float(block[i] * gain)
+            }
+        }
     }
 }
 
@@ -67,7 +107,7 @@ nonisolated enum PortalMeetingAudioQuality {
             guard let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false),
                   let converter = AVAudioConverter(from: input.processingFormat, to: mono),
                   let sourceBuffer = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: 8192),
-                  let output = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: 4096) else { throw NSError(domain: "NFMeeting", code: 1) }
+                  let output = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: 3840) else { throw NSError(domain: "NFMeeting", code: 1) }
             let file = try AVAudioFile(forWriting: destination, settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsNonInterleaved: false], commonFormat: .pcmFormatFloat32, interleaved: false)
             var level = PortalMeetingAudioLevel(), ended = false, frames: Int64 = 0, noProgress = 0
             while !ended {
