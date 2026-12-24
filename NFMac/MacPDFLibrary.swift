@@ -536,6 +536,7 @@ struct MacPDFLibraryView: View {
 
             fileList
         }
+        .background { LibraryGroupTasks(library: library) }
         .overlay(alignment: .bottom) { LibraryFeedback(library: library) }
         .overlay {
             if let preview = library.preview { LibrarySlide(library: library, preview: preview).id(preview.id) }
@@ -593,15 +594,16 @@ struct MacPDFLibraryView: View {
     private func loadLibrary() async {
         await library.load()
         // Older portals expose charts and weekly reports through the original endpoints.
-        guard library.failed, !Task.isCancelled, let cookie = await ProjectLibrary.cookie() else { return }
-        library.bind(cookie, cookie: cookie)
+        guard library.failed, library.files.isEmpty, !Task.isCancelled, let cookie = await ProjectLibrary.cookie() else { return }
+        if library.directoryError != nil { library.bind(cookie, cookie: cookie) }
+        let existing = Set(library.files.map(\.id))
         let charts = try? await MacNumbersChartFile.libraryItems()
         let meetings = try? await MacMeetingAttachment.load()
         guard !Task.isCancelled, await ProjectLibrary.cookie() == cookie else { return }
-        library.files += (charts ?? []).map {
+        library.files += (charts ?? []).filter { !existing.contains($0.id) }.map {
             ProjectFile(id: $0.id, group: "", name: $0.name, path: "NF › 차트", href: "", modified: $0.createdAt.timeIntervalSince1970 * 1000, chart: true, standard: true)
         }
-        library.files += (meetings ?? []).map {
+        library.files += (meetings ?? []).filter { !existing.contains($0.id) }.map {
             ProjectFile(id: $0.id, group: "", name: $0.title, path: "NF › 주간보고", href: "", modified: 0, chart: false, standard: true)
         }
     }
@@ -618,7 +620,7 @@ struct MacPDFLibraryView: View {
             !$0.name.hasSuffix(".html") || !localIDs.contains(MacPDFLocalStorageRepository.htmlID($0.source))
         } : []
         let base = remote.filter { mode != .all || library.inLibrary($0) }
-        let groups = mode == .all && folderID == "all" ? library.active : []
+        let groups = library.ready && mode == .all && folderID == "all" ? library.active : []
         let local = visibleDocuments
         return ScrollView {
             LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
@@ -636,10 +638,10 @@ struct MacPDFLibraryView: View {
                         .padding(.vertical, 32)
                 }
                 ForEach(groups) { project in
-                    let rows = remote.filter { $0.group == project.id && !library.inLibrary($0) }
+                    let rows = library.completed.contains(project.id) ? remote.filter { $0.group == project.id && !library.inLibrary($0) } : []
                     Section {
                         ForEach(rows) { file in LibraryFileRow(library: library, file: file) }
-                        if rows.isEmpty { Text("표시할 문서가 없습니다").foregroundStyle(.secondary).padding() }
+                        if rows.isEmpty { LibraryGroupStatus(library: library, project: project) }
                     } header: {
                         LibraryGroupHeader(name: project.name, count: rows.count, background: Color(nsColor: .windowBackgroundColor))
                     }

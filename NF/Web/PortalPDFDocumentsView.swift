@@ -174,6 +174,7 @@ struct PortalPDFDocumentsView: View {
                 }
             }
         }
+        .background { LibraryGroupTasks(library: library) }
         .overlay(alignment: .bottom) { LibraryFeedback(library: library) }
         .overlay {
             if let preview = library.preview { LibrarySlide(library: library, preview: preview).id(preview.id) }
@@ -343,7 +344,7 @@ struct PortalPDFDocumentsView: View {
         let mode: ProjectLibrary.Filter = selectedSection == .favorites ? .favorites : selectedSection == .trash ? .trash : .all
         let remote = selectedFolderID == nil ? library.visible(mode, search: selectedSection == .search ? searchQuery : "") : []
         let base = remote.filter { mode != .all || library.inLibrary($0) }
-        let groups = mode == .all && selectedFolderID == nil ? library.active : []
+        let groups = library.ready && mode == .all && selectedFolderID == nil ? library.active : []
         if let selectedFolder {
             selectedFolderHeader(selectedFolder)
         }
@@ -361,10 +362,10 @@ struct PortalPDFDocumentsView: View {
             }
         }
         ForEach(groups) { project in
-            let rows = remote.filter { $0.group == project.id && !library.inLibrary($0) }
+            let rows = library.completed.contains(project.id) ? remote.filter { $0.group == project.id && !library.inLibrary($0) } : []
             Section {
                 ForEach(rows) { file in LibraryFileRow(library: library, file: file) }
-                if rows.isEmpty { Text("표시할 문서가 없습니다").foregroundStyle(.secondary).padding(.vertical, 20) }
+                if rows.isEmpty { LibraryGroupStatus(library: library, project: project) }
             } header: {
                 LibraryGroupHeader(name: project.name, count: rows.count, background: documentLibraryBackgroundColor)
             }
