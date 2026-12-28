@@ -188,10 +188,10 @@ final class LiveDetailPDF: NSObject, WKScriptMessageHandlerWithReply {
             let tiles = try backgroundTiles?(native, saved) ?? []
             let script = try String(contentsOf: resource, encoding: .utf8)
             let sent = try await webView.callAsyncJavaScript(
-                "return (\(script))(request, noteID, previous, nativeEditor, 1, documentPath, tiles);",
+                "return (\(script))(request, noteID, previous, nativeEditor, pageZoom, documentPath, tiles);",
                 arguments: ["request": background, "noteID": noteID.map { $0 as Any } ?? NSNull(),
                             "previous": String(decoding: saved, as: UTF8.self), "nativeEditor": backgroundTiles != nil,
-                            "documentPath": document, "tiles": tiles], in: nil, contentWorld: .page)
+                            "pageZoom": webView.pageZoom, "documentPath": document, "tiles": tiles], in: nil, contentWorld: .page)
             guard sent as? Bool == true else { throw CocoaError(.fileReadUnknown) }
             return
         }

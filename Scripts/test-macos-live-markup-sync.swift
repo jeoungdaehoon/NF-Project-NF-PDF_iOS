@@ -19,11 +19,14 @@ import AppKit
             ["id":picture,"kind":"image","color":"#123456","width":1,"markupLayer":"back",
              "x":24,"y":52,"w":70,"h":60,"image":"data:image/png;base64," + png.base64EncodedString()]
         ]
-        let old = try JSONSerialization.data(withJSONObject:["annotations":items])
+        let layout = ["width": 900.0, "content": 700, "left": 45, "right": 23, "top": 12,
+                      "inset": 88, "header": 56, "zoom": 0.9]
+        let old = try JSONSerialization.data(withJSONObject:["annotations":items, "layout":layout])
         let local = try MacPDFLiveSurface.applySync(directory:directory,legacy:Data(),response:old)
         func readArchive() throws -> [[String:Any]] {
             let data = try MacPDFLiveSurface.syncData(directory:directory,legacy:local)
             let payload = try JSONSerialization.jsonObject(with:data) as! [String:Any]
+            precondition(payload["layout"] as? [String:Double] == layout)
             return payload["annotations"] as! [[String:Any]]
         }
         var portable = try readArchive()

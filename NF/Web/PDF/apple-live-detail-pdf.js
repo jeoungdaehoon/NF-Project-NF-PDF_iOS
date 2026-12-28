@@ -128,12 +128,12 @@
       backgroundTiles.push({layer,x,y,width,height,src,sticker:{...sticker,points}});
     }
     window.dispatchEvent(new CustomEvent('nf-markup-background', {
-      detail: { request: token, tiles: backgroundTiles, width: savedLayout?.width },
+      detail: { ...savedLayout, request: token, tiles: backgroundTiles, pageZoom },
     }));
     return true;
   }
   const scrollAtEntry = { left: body.scrollLeft, top: body.scrollTop };
-  const paddingEdges = ['top', 'right', 'bottom', 'left'];
+  const main = body.querySelector(':scope > #portal-main');
   const style = element('style');
   style.textContent = `
     [data-apple-live-detail] > [data-linked-document-viewport] { margin-top: var(--nf-apple-pdf-toolbar-height, 0px); }
@@ -147,19 +147,29 @@
     }
     [data-apple-pdf-positioned] { position: relative; }
     [data-apple-pdf-body] { overflow: auto !important; overflow-anchor: none; touch-action: pan-x pan-y; }
-    [data-apple-pdf-body][data-apple-pdf-zoom] {
-      padding: calc(var(--nf-apple-pdf-padding-top) * var(--nf-apple-pdf-zoom))
-        calc(var(--nf-apple-pdf-padding-right) * var(--nf-apple-pdf-zoom))
-        calc(var(--nf-apple-pdf-padding-bottom) * var(--nf-apple-pdf-zoom))
-        calc(var(--nf-apple-pdf-padding-left) * var(--nf-apple-pdf-zoom));
+    html [data-linked-document-body][data-apple-pdf-fixed-width], #portal-content[data-apple-pdf-fixed-width] > #portal-main {
+      padding-left: var(--nf-apple-pdf-left) !important;
+      padding-right: var(--nf-apple-pdf-right) !important;
+      padding-top: var(--nf-apple-pdf-top) !important;
     }
-    [data-apple-pdf-body][data-apple-pdf-zoom] > :not(.portal-titlebar, [data-apple-pdf-layer], [data-apple-pdf-tools], [data-apple-pdf-popover], [data-apple-pdf-dialog], [data-apple-pdf-zoom-label]) {
-      zoom: var(--nf-apple-pdf-zoom);
+    [data-linked-document-body][data-apple-pdf-fixed-width] > :not([data-apple-pdf-layer]),
+    #portal-content[data-apple-pdf-fixed-width] > #portal-main {
+      box-sizing: border-box;
+      width: var(--nf-apple-pdf-content) !important;
+      min-width: var(--nf-apple-pdf-content) !important;
+      max-width: none !important;
+      zoom: var(--nf-apple-pdf-inverse);
+      transform-origin: top left;
+      transform: scale(var(--nf-apple-pdf-scale));
     }
-    [data-apple-pdf-body][data-apple-pdf-fixed-width] > :not(.portal-titlebar, [data-apple-pdf-layer], [data-apple-pdf-tools], [data-apple-pdf-popover], [data-apple-pdf-dialog], [data-apple-pdf-zoom-label]) {
-      min-width: var(--nf-apple-pdf-content-width);
+    #portal-content[data-apple-pdf-fixed-width] > .portal-titlebar {
+      margin-bottom: var(--nf-apple-pdf-header-gap) !important;
     }
-    [data-apple-pdf-body][data-apple-pdf-fixed-width] > .contents { display: block; }
+    #portal-content[data-apple-pdf-fixed-width] > #portal-main {
+      margin-inline: var(--nf-apple-pdf-inset) 0 !important;
+      overflow: visible !important;
+    }
+    [data-linked-document-body][data-apple-pdf-fixed-width] > .contents { display: block !important; }
     [data-apple-pdf-layer] { position: absolute; top: 0; left: 0; display: block; z-index: 2; pointer-events: none; }
     [data-apple-pdf-layer][data-drawing] { pointer-events: auto; touch-action: none; cursor: crosshair; }
     [data-apple-pdf-layer][data-hand] { pointer-events: auto; touch-action: pan-x pan-y pinch-zoom; cursor: grab; }
@@ -343,6 +353,11 @@
   let eraserSize = 8;
   let zoom = 1;
   let pinch = null;
+  const initialPageZoom = pageZoom;
+  const initialHeader = main && header ? header.offsetHeight : undefined;
+  const initialCSS = getComputedStyle(main || body);
+  const initialLeft = parseFloat(initialCSS.paddingLeft), initialRight = parseFloat(initialCSS.paddingRight);
+  const initialTop = parseFloat(initialCSS.paddingTop);
   let documentLayout = savedLayout || null;
   let documentPopup = null;
   let dialog = null;
@@ -752,13 +767,7 @@
     const x = focus ? Math.max(0, focus[0] - frame.left) : body.clientWidth / 2;
     const y = focus ? Math.max(0, focus[1] - frame.top) : body.clientHeight / 2;
     const left = (body.scrollLeft + x) / zoom, top = (body.scrollTop + y) / zoom;
-    if (zoom === 1) {
-      const computed = getComputedStyle(body);
-      for (const edge of paddingEdges) body.style.setProperty('--nf-apple-pdf-padding-' + edge, computed.getPropertyValue('padding-' + edge));
-    }
     zoom = nextZoom;
-    body.style.setProperty('--nf-apple-pdf-zoom', String(zoom));
-    body.toggleAttribute('data-apple-pdf-zoom', zoom !== 1);
     if (pendingLayout) {
       cancelAnimationFrame(pendingLayout);
       pendingLayout = 0;
@@ -778,15 +787,43 @@
   function layout(scrollTarget) {
     if (closed || !isAttached()) return;
     const width = body.clientWidth;
-    if (zoom === 1 && width > (documentLayout?.width || 0) && width <= 16384) {
-      const computed = getComputedStyle(body);
-      const padding = (parseFloat(computed.paddingLeft) || 0) + (parseFloat(computed.paddingRight) || 0);
-      documentLayout = { width, content: Math.max(1, width - padding) };
+    if (!width) return;
+    if (!documentLayout && width <= 16384) {
+      const css = getComputedStyle(main || body);
+      const left = parseFloat(css.paddingLeft), right = parseFloat(css.paddingRight);
+      documentLayout = {
+        width, content: main ? main.offsetWidth : Math.max(1, width - left - right),
+        left, right, top: parseFloat(css.paddingTop), zoom: pageZoom,
+        header: initialHeader,
+        inset: main ? Math.max(0, parseFloat(css.marginLeft) || 0) : undefined,
+      };
       needsSave = true;
       void saveAnnotations();
     }
-    body.style.setProperty('--nf-apple-pdf-content-width', (documentLayout?.content || width) + 'px');
-    body.toggleAttribute('data-apple-pdf-fixed-width', zoom !== 1 || width < (documentLayout?.width || 0) - 1);
+    if (documentLayout) {
+      // Keep line breaks and pixel-rounded table borders at their original zoom.
+      // Only scale the rendered document, matching the annotation layer.
+      const d = documentLayout;
+      const ratio = pageZoom / (d.zoom || initialPageZoom);
+      let inverse = Math.fround(1 / ratio);
+      if (Math.fround(Math.fround(pageZoom) * inverse) < Math.fround(d.zoom || initialPageZoom)) {
+        inverse = Math.fround(inverse * (1 + 2 ** -23));
+      }
+      const scale = zoom * ratio;
+      const pad = main ? 1 : zoom;
+      const fallback = Math.max(0, (d.width - d.content) / 2);
+      const set = (key, value) => body.style.setProperty('--nf-apple-pdf-' + key, String(value));
+      // Sticky controls stay at UI size. Only their space in document coordinates scales.
+      if (main && header) set('header-gap', ((d.header ?? initialHeader) * zoom - header.offsetHeight) + 'px');
+      set('content', d.content + 'px');
+      set('inset', (d.inset ?? fallback) * scale + 'px');
+      set('left', (d.left ?? initialLeft) * pad + 'px');
+      set('right', (d.right ?? initialRight) * pad + 'px');
+      set('top', (d.top ?? initialTop) * pad + 'px');
+      set('inverse', inverse);
+      set('scale', scale);
+      body.setAttribute('data-apple-pdf-fixed-width', '');
+    }
     const left = scrollTarget?.left ?? body.scrollLeft, top = scrollTarget?.top ?? body.scrollTop;
     // Measure the document extent independently of the annotation canvas.
     layer.setAttribute('width', 0);
@@ -837,8 +874,9 @@
   }
   listen(window, 'nfPortalMacZoomState', event => {
     const scale = event.detail?.percent / 100;
-    if (nativePageZoom && scale >= .25 && scale <= 5) {
-      nativePageZoom = scale;
+    if (scale >= .8 && scale <= 2) {
+      pageZoom = scale;
+      if (useNativeEditor) nativePageZoom = scale;
       scheduleLayout();
     }
   });
@@ -1738,6 +1776,7 @@
   const resize = new ResizeObserver(scheduleLayout);
   resize.observe(body);
   resize.observe(toolbar);
+  if (main && header) resize.observe(header);
   const changes = new MutationObserver(records => {
     if (!isAttached()) { void close(false); return; }
     if (records.some(record => !layer.contains(record.target) && !toolbar.contains(record.target) &&
@@ -1776,9 +1815,9 @@
       toolMenu.remove();
       layerMenu.remove();
       zoomLabel.remove();
-      for (const attr of ['data-apple-pdf-body', 'data-apple-pdf-zoom', 'data-apple-pdf-fixed-width', 'data-apple-pdf-positioned']) body.removeAttribute(attr);
-      for (const name of ['--nf-apple-pdf-zoom', '--nf-apple-pdf-content-width', ...paddingEdges.map(edge => '--nf-apple-pdf-padding-' + edge)]) {
-        body.style.removeProperty(name);
+      for (const attr of ['data-apple-pdf-body', 'data-apple-pdf-fixed-width', 'data-apple-pdf-positioned']) body.removeAttribute(attr);
+      for (const name of ['content', 'inset', 'header-gap', 'left', 'right', 'top', 'inverse', 'scale']) {
+        body.style.removeProperty('--nf-apple-pdf-' + name);
       }
       panel.removeAttribute('data-apple-live-detail');
       panel.removeAttribute('data-apple-pdf-native-toolbar');
