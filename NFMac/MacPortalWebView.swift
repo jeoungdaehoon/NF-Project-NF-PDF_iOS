@@ -28,6 +28,7 @@ private final class MacPortalCommandWebView: WKWebView {
         let key: String
         let code: String
         switch (option, shift, event.keyCode) {
+        case (false, false, 4): (key, code) = ("h", "KeyH")
         case (false, false, 14): (key, code) = ("e", "KeyE")
         case (false, true, 47): (key, code) = (">", "Period")
         case (false, false, 126): (key, code) = ("ArrowUp", "ArrowUp")
