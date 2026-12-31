@@ -870,6 +870,7 @@ extension PortalWebViewContent {
         private var hasReportedAccountAccessIssue = false
         /// WebView 파일 입력창의 선택 결과를 반환할 completion 입니다.
         private var filePickerCompletionHandler: (([URL]?) -> Void)?
+        private var filePickerRequest = UUID()
 
         /**
          Coordinator를 생성합니다.
@@ -1240,18 +1241,28 @@ extension PortalWebViewContent {
             filePickerCompletionHandler?(nil)
             filePickerCompletionHandler = completionHandler
 
-            let picker = UIDocumentPickerViewController(
-                forOpeningContentTypes: [.item],
-                asCopy: true
-            )
-            picker.allowsMultipleSelection = parameters.allowsMultipleSelection
-            picker.delegate = self
-
-            guard let presenter = topViewController(from: webView.window?.rootViewController) else {
-                completeFilePicker(with: nil)
-                return
+            // WKOpenPanelParameters does not expose input.accept. Scope filtering
+            // to the active NF font dialog and preserve the regular attachment picker.
+            let request = UUID()
+            filePickerRequest = request
+            let multiple = parameters.allowsMultipleSelection
+            webView.evaluateJavaScript("!!document.querySelector('dialog.nf-font-dialog[open] input[type=file]')") {
+                [weak self, weak webView] result, _ in
+                guard let self, self.filePickerRequest == request else { return }
+                guard let presenter = self.topViewController(from: webView?.window?.rootViewController) else {
+                    self.completeFilePicker(with: nil)
+                    return
+                }
+                let fontRequest = (result as? Bool) == true
+                let fontTypes = ["ttf", "otf", "woff", "woff2"].compactMap { UTType(filenameExtension: $0) }
+                let picker = UIDocumentPickerViewController(
+                    forOpeningContentTypes: fontRequest ? [.font] + fontTypes : [.item],
+                    asCopy: true
+                )
+                picker.allowsMultipleSelection = multiple && !fontRequest
+                picker.delegate = self
+                presenter.present(picker, animated: true)
             }
-            presenter.present(picker, animated: true)
         }
 
         /** 선택한 파일 URL을 WebView 파일 입력창에 전달합니다. */
