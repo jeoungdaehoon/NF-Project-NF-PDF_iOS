@@ -182,6 +182,8 @@ final class MacPortalBrowserModel: ObservableObject {
     var onPreviewPDFAttachment: ((MacPDFRemoteRequest) -> Void)?
     @Published var slideRoutingConfiguration: [String: Any] = ["pane": "primary", "target": "primary", "split": false]
     var onSlideRoutingMessage: (([String: Any]) -> Void)?
+    var onDeletedTabs: ((Set<String>) -> Void)?
+    private var leavingDeletedPageID: String?
     let identifier: String
     private let defaults: UserDefaults
     private var initialURL: URL
@@ -288,6 +290,9 @@ final class MacPortalBrowserModel: ObservableObject {
             onAuthenticationRequired?()
             return
         }
+        // A title/DOM update from the outgoing WebView must not restore a deleted page.
+        guard MacPortalConfig.tabIdentity(for: normalizedURL) != leavingDeletedPageID else { return }
+        leavingDeletedPageID = nil
         let cleanTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
         let existingTitle = pages.first(where: { $0.id == MacPortalConfig.tabIdentity(for: normalizedURL) })?.title
         let resolvedTitle: String
@@ -349,6 +354,38 @@ final class MacPortalBrowserModel: ObservableObject {
         initialURL = selectedPage.url
         persistPages()
         webView?.load(URLRequest(url: selectedPage.url))
+    }
+
+    func closeDeletedTabs(_ keys: Set<String>) {
+        func matches(_ url: URL) -> Bool {
+            let parts = url.path.split(separator: "/")
+            guard parts.count == 2 else { return false }
+            if parts[0] == "custom" { return keys.contains(String(parts[1])) }
+            guard parts[0] == "linked-document",
+                  let tab = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "tab" })?.value else { return false }
+            return keys.contains(tab)
+        }
+        // A restored route can report deletion before the first title message arrives.
+        let visibleURL = webView?.url.flatMap { MacPortalConfig.isPortalURL($0) ? $0 : nil }
+        let currentURL = visibleURL ?? initialURL
+        let currentID = MacPortalConfig.tabIdentity(for: currentURL)
+        let leaving = matches(currentURL) && currentID != leavingDeletedPageID
+        let remaining = pages.filter { !matches($0.url) }
+        guard leaving || remaining.count != pages.count else { return }
+        pages = remaining
+        if leaving {
+            leavingDeletedPageID = currentID
+            let next = pages.first { $0.url.path != "/resume" } ?? MacPortalPage(
+                url: MacPortalConfig.dashboardURL, title: "홈", accessedAt: Date().timeIntervalSince1970
+            )
+            pages.removeAll { $0.id == next.id }
+            pages.insert(next, at: 0)
+            activePageID = next.id
+            initialURL = next.url
+            breadcrumbs = []
+            webView?.load(URLRequest(url: next.url))
+        }
+        persistPages()
     }
 
     func close(_ page: MacPortalPage) {

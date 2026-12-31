@@ -662,6 +662,10 @@ private struct MacPortalWorkspace: View {
     }
 
     private func configureCallbacks(for model: MacPortalBrowserModel) {
+        model.onDeletedTabs = { [weak primary, weak secondary] keys in
+            primary?.closeDeletedTabs(keys)
+            secondary?.closeDeletedTabs(keys)
+        }
         model.onGoogleLogin = authentication.startGoogleLogin
         model.onLogout = authentication.logout
         model.onAuthenticationRequired = authentication.requireLogin

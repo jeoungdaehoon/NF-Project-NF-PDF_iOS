@@ -142,6 +142,7 @@ struct MacPortalWebView: NSViewRepresentable {
         ))
         controller.add(context.coordinator, name: "NFMeeting")
         controller.add(context.coordinator, name: "NFPortalMacNavigation")
+        controller.add(context.coordinator, name: "NFPortalMacDeletedTabs")
         controller.add(context.coordinator, name: "NFPortalIOSGoogleLogin")
         controller.add(context.coordinator, name: "NFChecks")
         controller.add(context.coordinator, name: "NFPortalIOSLogout")
@@ -239,6 +240,7 @@ struct MacPortalWebView: NSViewRepresentable {
         [
             "NFMeeting",
             "NFPortalMacNavigation",
+            "NFPortalMacDeletedTabs",
             "NFPortalIOSGoogleLogin",
             "NFChecks", "NFPortalIOSLogout",
             "NFPortalIOSPDFLocalStorage",
@@ -836,6 +838,11 @@ struct MacPortalWebView: NSViewRepresentable {
                       let url = message.frameInfo.request.url, MacPortalConfig.isPortalURL(url),
                       let record = message.body as? [String: Any] else { return }
                 model.onSlideRoutingMessage?(record)
+            case "NFPortalMacDeletedTabs":
+                guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url,
+                      url.scheme == "https", MacPortalConfig.isPortalURL(url),
+                      let keys = message.body as? [String], !keys.isEmpty else { return }
+                model.onDeletedTabs?(Set(keys))
             case "NFPortalMacNavigation":
                 guard let record = message.body as? [String: Any],
                       let rawURL = record["url"] as? String,
