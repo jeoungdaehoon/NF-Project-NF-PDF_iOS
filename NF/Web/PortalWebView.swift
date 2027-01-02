@@ -475,6 +475,7 @@ private struct PortalWebViewContent: UIViewRepresentable {
 #if !targetEnvironment(macCatalyst)
         userContentController.add(context.coordinator, name: "NFPortalWorkspace")
         userContentController.add(context.coordinator, name: "NFMeeting")
+        userContentController.addUserScript(PortalTemplatePhotoPicker.observer)
         userContentController.addUserScript(WKUserScript(source: PortalNativeFeatureScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         userContentController.add(context.coordinator, name: "NFPortalMacPageZoom")
 #endif
@@ -600,6 +601,9 @@ private struct PortalWebViewContent: UIViewRepresentable {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "NFMeeting")
 #if !targetEnvironment(macCatalyst)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "NFPortalMacPageZoom")
+#endif
+#if !targetEnvironment(macCatalyst)
+        coordinator.templatePhotoPicker?.finish(nil)
 #endif
         coordinator.cloudAuthPopup?.closePopup()
         coordinator.cancelInitialLoadTimeout()
@@ -920,6 +924,9 @@ extension PortalWebViewContent {
         /// WebView 파일 입력창의 선택 결과를 반환할 completion 입니다.
         private var filePickerCompletionHandler: (([URL]?) -> Void)?
         private var filePickerRequest = UUID()
+#if !targetEnvironment(macCatalyst)
+        fileprivate var templatePhotoPicker: PortalTemplatePhotoPicker?
+#endif
 
         /**
          Coordinator를 생성합니다.
@@ -1301,22 +1308,39 @@ extension PortalWebViewContent {
             initiatedByFrame frame: WKFrameInfo,
             completionHandler: @escaping ([URL]?) -> Void
         ) {
-            filePickerCompletionHandler?(nil)
+            guard filePickerCompletionHandler == nil else { completionHandler(nil); return }
             filePickerCompletionHandler = completionHandler
-
-            // WKOpenPanelParameters does not expose input.accept. Scope filtering
-            // to the active NF font dialog and preserve the regular attachment picker.
             let request = UUID()
             filePickerRequest = request
             let multiple = parameters.allowsMultipleSelection
-            webView.evaluateJavaScript("!!document.querySelector('dialog.nf-font-dialog[open] input[type=file]')") {
-                [weak self, weak webView] result, _ in
+            let trusted = frame.isMainFrame && frame.request.url.map { $0.scheme == "https" && PortalConfig.isPortalURL($0) } == true
+#if targetEnvironment(macCatalyst)
+            let source = "document.querySelector('dialog.nf-font-dialog[open] input[type=file]') ? 'font' : 'file'"
+#else
+            let source = PortalTemplatePhotoPicker.readSource
+#endif
+            webView.evaluateJavaScript(source, in: nil, in: .defaultClient) {
+                [weak self, weak webView] result in
                 guard let self, self.filePickerRequest == request else { return }
                 guard let presenter = self.topViewController(from: webView?.window?.rootViewController) else {
                     self.completeFilePicker(with: nil)
                     return
                 }
-                let fontRequest = (result as? Bool) == true
+                let kind = (try? result.get()) as? String
+#if !targetEnvironment(macCatalyst)
+                if trusted, let url = webView?.url, url.scheme == "https", PortalConfig.isPortalURL(url),
+                   kind == "camera" || kind == "library" {
+                    let picker = PortalTemplatePhotoPicker()
+                    self.templatePhotoPicker = picker
+                    picker.present(camera: kind == "camera", from: presenter) { [weak self] urls in
+                        guard let self, self.filePickerRequest == request else { return }
+                        self.templatePhotoPicker = nil
+                        self.completeFilePicker(with: urls)
+                    }
+                    return
+                }
+#endif
+                let fontRequest = kind == "font"
                 let fontTypes = ["ttf", "otf", "woff", "woff2"].compactMap { UTType(filenameExtension: $0) }
                 let picker = UIDocumentPickerViewController(
                     forOpeningContentTypes: fontRequest ? [.font] + fontTypes : [.item],
