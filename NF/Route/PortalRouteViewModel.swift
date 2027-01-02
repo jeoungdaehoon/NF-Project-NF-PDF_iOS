@@ -55,6 +55,11 @@ final class PortalRouteViewModel: ObservableObject {
         initialState.isAutoLoginEnabled = resolvedAutoLoginRepository.isAutoLoginEnabled()
         /// UserDefaults에 저장된 PDF 파일 로컬 저장 값을 앱 State의 최초 값으로 연결합니다.
         initialState.isPDFLocalStorageEnabled = resolvedAutoLoginRepository.isPDFLocalStorageEnabled()
+        // Start the authenticated page behind the brand immediately on a cold launch.
+        if state == nil, resolvedOnBoardingRepository.hasCompletedOnBoarding(),
+           initialState.isAutoLoginEnabled, resolvedAutoLoginRepository.hasStoredPortalSession() {
+            initialState.destination = .webView
+        }
         self.state = initialState
         self.authSessionRepository = authSessionRepository ?? AuthSessionRepository()
         self.onBoardingPreferenceRepository = resolvedOnBoardingRepository

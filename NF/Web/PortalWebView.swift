@@ -16,6 +16,43 @@ import WebKit
 /** Shared, authenticated native panes. Weak views avoid retaining closed editors. */
 @MainActor
 private final class PortalMobileWorkspace: ObservableObject {
+    enum Startup { case loading, committed, failed, ready }
+    @Published var startup = Startup.loading
+    @Published var attempt = 0
+
+    func retryStartup(_ url: URL) {
+        guard let view = views.object(forKey: "primary") else { return }
+        attempt += 1
+        startup = .loading
+        view.load(URLRequest(url: PortalConfig.normalizePortalURL(url)))
+    }
+
+    // Next can complete the first navigation with only a redirect skeleton on screen.
+    func waitForContent() async {
+        guard startup == .committed, let view = views.object(forKey: "primary") else { return }
+        let script = """
+        (() => {
+          if (document.readyState === 'loading' || /^(about:blank|chrome-error:)/.test(location.href)) return false;
+          const visible = el => el && el.getClientRects().length > 0 &&
+            getComputedStyle(el).visibility === 'visible' && getComputedStyle(el).opacity !== '0';
+          const surface = document.querySelector('dialog[open], .project-month-calendar > [data-start-mode="calendar"]');
+          if (visible(surface)) return true;
+          if (Array.from(document.querySelectorAll('[data-start-loading]')).some(visible)) return false;
+          const main = document.getElementById('portal-main') || document.body;
+          return visible(main) && (main.innerText.trim().length > 0 ||
+            Array.from(main.querySelectorAll('input,button,canvas,img')).some(visible));
+        })()
+        """
+        while !Task.isCancelled, startup == .committed {
+            let visible = try? await view.evaluateJavaScript(script) as? Bool
+            if visible == true, !Task.isCancelled, startup == .committed {
+                withAnimation(.easeOut(duration: 0.22)) { startup = .ready }
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
     @Published var enabled = false
     @Published var busy = false
     @Published var error: String?
@@ -303,7 +340,19 @@ struct PortalWebView: View {
             }
             .onAppear { mobileWorkspace.resize(geometry.size.width) }
             .onChange(of: geometry.size.width) { _, width in mobileWorkspace.resize(width) }
-        }.alert("페이지 분할", isPresented: Binding(get: { mobileWorkspace.error != nil }, set: { if !$0 { mobileWorkspace.error = nil } })) {
+        }
+        .allowsHitTesting(mobileWorkspace.startup == .ready)
+        .accessibilityHidden(mobileWorkspace.startup != .ready)
+        .overlay {
+            if mobileWorkspace.startup != .ready {
+                IntroView(onFinished: nil, animationNamespace: nil, failed: mobileWorkspace.startup == .failed,
+                          retry: { mobileWorkspace.retryStartup(portalURL) })
+                    .id(mobileWorkspace.attempt)
+                    .transition(.opacity)
+            }
+        }
+        .task(id: mobileWorkspace.startup) { await mobileWorkspace.waitForContent() }
+        .alert("페이지 분할", isPresented: Binding(get: { mobileWorkspace.error != nil }, set: { if !$0 { mobileWorkspace.error = nil } })) {
             Button("확인", role: .cancel) { mobileWorkspace.error = nil }
         } message: { Text(mobileWorkspace.error ?? "") }
 #endif
@@ -987,6 +1036,9 @@ extension PortalWebViewContent {
          */
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
             PortalMeeting.shared.stopInlinePlayback()
+            if parent.pane == "primary", let workspace = parent.workspace, workspace.startup != .ready {
+                workspace.startup = .loading
+            }
 #if targetEnvironment(macCatalyst)
             parent.desktopChrome?.refreshNavigationState(in: webView)
 #endif
@@ -1005,6 +1057,9 @@ extension PortalWebViewContent {
         /// 응답 문서가 WKWebView에 반영되는 시점에 뒤로·앞으로 상태를 다시 계산합니다.
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
             liveDetailPDF.reset()
+            if parent.pane == "primary", let workspace = parent.workspace, workspace.startup == .loading {
+                workspace.startup = .committed
+            }
 #if targetEnvironment(macCatalyst)
             parent.desktopChrome?.refreshNavigationState(in: webView)
 #endif
@@ -1091,6 +1146,9 @@ extension PortalWebViewContent {
             parent.workspace?.publish(force: true)
             hasCompletedInitialLoad = true
             cancelInitialLoadTimeout()
+            if parent.pane == "primary", let workspace = parent.workspace, workspace.startup == .loading {
+                workspace.startup = .committed
+            }
             /// 페이지 로드 완료 후 생성된 WebKit 내부 입력 View에도 키보드 어시스트 바 제거를 적용합니다.
             webView.hideKeyboardAssistantBar()
             /// 뒤로가기 가능 여부를 ViewModel State에 반영합니다.
@@ -1145,6 +1203,11 @@ extension PortalWebViewContent {
 
         /// 네트워크 오류 안내를 한 번만 상위 Route로 전달합니다.
         private func reportNetworkUnavailable() {
+            if parent.pane == "primary", let workspace = parent.workspace {
+                cancelInitialLoadTimeout()
+                if workspace.startup != .ready { workspace.startup = .failed }
+                return
+            }
             guard !hasCompletedInitialLoad, !hasReportedNetworkIssue else { return }
             hasReportedNetworkIssue = true
             cancelInitialLoadTimeout()

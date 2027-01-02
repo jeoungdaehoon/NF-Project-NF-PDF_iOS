@@ -14,9 +14,12 @@ import SwiftUI
  */
 struct IntroView: View {
     /// Intro 완료 후 다음 Route로 이동하기 위한 이벤트 입니다.
-    let onFinished: () -> Void
+    let onFinished: (() -> Void)?
     /// Intro 로고와 Login 카드 로고를 연결하는 SwiftUI Namespace 입니다.
     let animationNamespace: Namespace.ID?
+    var failed = false
+    var retry: (() -> Void)?
+    @State private var slow = false
 
     /**
      NoteFree 브랜드 Intro 화면을 표시합니다.
@@ -35,12 +38,31 @@ struct IntroView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .tracking(3.0)
                     .foregroundStyle(NFColor.muted)
+                if let retry {
+                    VStack(spacing: 4) {
+                        HStack(spacing: 10) {
+                            if !failed { ProgressView().tint(NFColor.title) }
+                            Text(failed ? "메인 화면을 열 수 없어요" :
+                                slow ? "연결이 평소보다 오래 걸리고 있어요" : "메인 화면을 불러오고 있어요")
+                                .font(.subheadline).foregroundStyle(NFColor.title)
+                        }
+                        if failed || slow {
+                            Button("다시 시도") { slow = false; retry() }
+                                .frame(minHeight: 44).tint(NFColor.title)
+                        }
+                    }
+                    .frame(height: 76, alignment: .top)
+                }
             }
         }
         .task {
-            /// Android와 동일하게 2초간 Intro를 노출한 뒤 다음 화면으로 이동합니다.
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            onFinished()
+            if let onFinished {
+                try? await Task.sleep(for: .seconds(2))
+                if !Task.isCancelled { onFinished() }
+            } else {
+                try? await Task.sleep(for: .seconds(8))
+                if !Task.isCancelled { slow = true }
+            }
         }
     }
 
